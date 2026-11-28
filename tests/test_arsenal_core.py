@@ -7,8 +7,8 @@ import pytest
 from app.agent import arsenal
 from app.cli import run as run_cli
 
-EXPECTED_VECTORS = {"lfi": 31, "rfi": 26, "sqli": 21}
-EXPECTED_LAYERS = {"lfi": 11, "rfi": 8, "sqli": 7}
+EXPECTED_VECTORS = {"lfi": 37, "rfi": 32, "sqli": 27}
+EXPECTED_LAYERS = {"lfi": 12, "rfi": 9, "sqli": 8}
 
 
 @pytest.mark.parametrize("category", sorted(EXPECTED_VECTORS))
@@ -59,7 +59,7 @@ def test_docs_cheatsheet_lists_every_domain():
 
 def test_cli_arsenal_docs_and_campaign_exit_codes(capsys):
     assert run_cli(["arsenal", "--mode", "docs"]) == 0
-    assert "Арсенал v10" in capsys.readouterr().out
+    assert "Арсенал SAST" in capsys.readouterr().out
     assert run_cli(["arsenal", "--category", "all", "--mode", "campaign"]) == 0
     out = capsys.readouterr().out
     assert "ЗАЩИТА ВПЕРЕДИ АТАКИ" in out

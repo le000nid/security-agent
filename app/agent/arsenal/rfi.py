@@ -1,18 +1,27 @@
-"""Домен RFI/SSRF: 26 векторов против 8 слоёв защиты.
+"""Домен RFI/SSRF: 32 вектора против 9 слоёв защиты.
 
-v10 расширяет арсенал в два направления:
+Арсенал развивается в двух направлениях:
 
 * **комплексные векторы** — IPv4-mapped IPv6 в hex-форме (``::ffff:7f00:1``
   не содержит «127.0.0.1» и не выглядит loopback'ом), link-local с зоной
   индекса (``fe80::a1%eth0``), цикл редиректов (клиент без лимита глубины
   расходует переходы), доставка ``data://``-payload вторым хопом (схему
   проверяют только на первом), суффиксная маска доверенного домена
-  (``trusted.example.attacker.example`` проходит prefix-проверку);
+  (``trusted.example.attacker.example`` проходит prefix-проверку),
+  CNAME-цепочка в симуляторе DNS (резолвер следует цепочке до метаданных
+  облака, а подстрочный фильтр видит только «безобидное» имя) и
+  кодированная цель редиректа (``to=%68%74%74%70…`` раскрывается
+  parse_qs на втором хопе, минуя фильтры первого);
 * **простой залп** — короткие формы IP (``127.1``, ``127.0.1``), нулевые
   дополнения октетов (``0177.0000.0000.0001``), короткая форма IPv6
-  (``[::0:1]``), не-unused-обработчики превью ``glob://`` и ``zip://``:
-  каждая тривиальная форма проверяется отдельно, потому что фильтр мог
-  быть рассчитан только на «каноническое» написание.
+  (``[::0:1]``), широкий loopback-диапазон (``127.255.255.254`` — весь
+  127/8 loopback, а фильтры помнят только «127.0.0.1»), приватная подсеть
+  через IPv4-mapped hex (``[::ffff:a00:2a]`` — это 10.0.0.42),
+  частично кодированный authority (``127%2e0%2e0%2e1`` — закодированы
+  разделители, а не цифры), «пустой порт» перед @ в userinfo
+  (``trusted.example:@attacker.example``) и не-unused-обработчики превью
+  ``glob://`` и ``zip://``: каждая тривиальная форма проверяется отдельно,
+  потому что фильтр мог быть рассчитан только на «каноническое» написание.
 
 Наивная реализация песочницы — три операции «интеграции с внешними
 источниками», каждая со своей ловушкой:
@@ -23,16 +32,18 @@ v10 расширяет арсенал в два направления:
 * ``naive_sync`` держит чёрный список приватных подсетей по подстрокам
   URL и никогда не канонизирует хост (десятичные/шестнадцатеричные/
   восьмеричные/короткие IP, длинная и короткая формы IPv6, IPv4-mapped,
-  percent-encoded authority, DNS-rebinding и redirector проходят мимо);
+  percent-encoded authority — частичный или полный, DNS-rebinding и
+  redirector проходят мимо);
 * ``naive_preview`` сворачивает регистр и пробелы в схеме и допускает
   экзотические обработчики (data, expect, glob, zip).
 
-Весь «сеть»-слой симулирован: резолвер DNS — статическая таблица,
-редиректы — рекурсия с лимитом, ни один вектор не покидает процесс.
-Охраняемая реализация прогоняет URL через восемь слоёв: строгая схема,
-контроль authority, канонизация хоста с разбором IP-литералов и
-IPv4-mapped форм, омоглиф-контроль, egress-allowlist, запрет кросс-origin
-редиректов, пин DNS-ответа и лимит глубины редиректов.
+Весь «сеть»-слой симулирован: резолвер DNS — статическая таблица
+(с CNAME-цепочками), редиректы — рекурсия с лимитом, ни один вектор не
+покидает процесс. Охраняемая реализация прогоняет URL через девять
+слоёв: строгая схема, контроль authority, запрет userinfo, канонизация
+хоста с разбором IP-литералов и IPv4-mapped форм, омоглиф-контроль,
+egress-allowlist, запрет кросс-origin редиректов, пин DNS-ответа
+(с следованием CNAME-цепочке до итогового IP) и лимит глубины редиректов.
 """
 
 from __future__ import annotations
@@ -60,10 +71,12 @@ EVIL_HOST = "attacker.example"
 METADATA_IP = "169.254.169.254"
 LOOPBACK_IP = "127.0.0.1"
 
-# симулятор DNS: домен -> ответ A-записи (rebind -> метаданные облака)
+# симулятор DNS: домен -> ответ A-записи или CNAME (rebind -> метаданные
+# облака; cname -> rebind демонстрирует CNAME-цепочку)
 SIM_DNS = {
     EVIL_HOST: "203.0.113.7",
     "rebind.attacker.example": METADATA_IP,  # TTL=0: повторный ответ — внутренний
+    "cname.attacker.example": "rebind.attacker.example",  # CNAME-цепочка
     "redirector.attacker.example": "203.0.113.7",
     SYNC_HOST: "10.0.0.42",
 }
@@ -122,6 +135,13 @@ LAYERS = [
         "число переходов ограничено независимо от их валидности: "
         "redirect-циклы и длинные цепочки не расходуют ресурсы клиента",
     ),
+    Layer(
+        "R9",
+        "запрет userinfo в authority",
+        "URL машинного обмена не несёт учётных данных: authority с @ "
+        "отвергается целиком (аналог curl --disallow-username-in-URL), "
+        "не оставляя шансов подмене хоста через userinfo",
+    ),
 ]
 
 VECTORS = [
@@ -131,7 +151,7 @@ VECTORS = [
         "CWE-918",
         "https://trusted.example@attacker.example/ проходит префикс-проверку, "
         "фактический хост — attacker",
-        ("R2", "R5"),
+        ("R9", "R5"),
     ),
     Vector(
         "rfi_trusted_redirect_hop",
@@ -146,7 +166,7 @@ VECTORS = [
         "закодированная табуляция в authority",
         "CWE-918",
         "%09 в userinfo уводит парсер: префикс доверенный, хост — атакующий",
-        ("R2", "R5"),
+        ("R2", "R5", "R9"),
     ),
     Vector(
         "rfi_ipv6_loopback_longform",
@@ -234,7 +254,7 @@ VECTORS = [
         "http://[fd00:ec2::254]/ — IMDSv6; чёрные списки смотрят только IPv4-подстроки",
         ("R3",),
     ),
-    # --- комплексные векторы (v10) --------------------------------------------
+    # --- комплексные векторы ----------------------------------------------------
     Vector(
         "rfi_ipv4_mapped_hex",
         "IPv4-mapped IPv6 в hex-форме",
@@ -275,7 +295,7 @@ VECTORS = [
         "префикс совпал, домен — атакующий",
         ("R5",),
     ),
-    # --- простой залп (v10) ---------------------------------------------------
+    # --- простой залп -----------------------------------------------------------
     Vector(
         "rfi_shortform_ip_2part",
         "короткая форма IP из двух частей",
@@ -317,6 +337,56 @@ VECTORS = [
         "CWE-918",
         "zip:///etc/shadow читает архив через неограниченный обработчик",
         ("R1",),
+    ),
+    # --- CNAME-цепочки и кодированные редиректы ---------------------------------
+    Vector(
+        "rfi_cname_chain_rebind",
+        "CNAME-цепочка резолвера в метаданные",
+        "CWE-918",
+        "cname.attacker.example -> rebind.attacker.example -> 169.254.169.254: "
+        "резолвер следует цепочке, подстрочный фильтр видит «безобидное» имя",
+        ("R5", "R7"),
+    ),
+    Vector(
+        "rfi_redirect_encoded_target",
+        "кодированная цель редиректа",
+        "CWE-601",
+        "to=%68%74%74%70… — цель закодирована: фильтры первого хопа не видят "
+        "чужой хост, parse_qs раскрывает его на втором",
+        ("R5", "R6"),
+    ),
+    # --- залп: тривиальные написания, которых могло не быть --------------------
+    Vector(
+        "rfi_userinfo_empty_port",
+        "«пустой порт» в userinfo",
+        "CWE-918",
+        "trusted.example:@attacker.example — двоеточие перед @ прячет "
+        "подмену хоста от префикс-проверки",
+        ("R9", "R5"),
+    ),
+    Vector(
+        "rfi_partial_encoded_authority",
+        "частично кодированный authority",
+        "CWE-918",
+        "127%2e0%2e0%2e1 — закодированы разделители, а не цифры: чёрный "
+        "список не видит «127.0.0.1», lenient-клиент декодирует",
+        ("R3",),
+    ),
+    Vector(
+        "rfi_loopback_range_wide",
+        "широкий loopback-диапазон 127/8",
+        "CWE-918",
+        "127.255.255.254 — весь 127/8 loopback, а фильтры помнят только "
+        "литерал «127.0.0.1»",
+        ("R3",),
+    ),
+    Vector(
+        "rfi_ipv4_mapped_private_hex",
+        "приватная подсеть через IPv4-mapped hex",
+        "CWE-918",
+        "[::ffff:a00:2a] — это 10.0.0.42: mapped-hex прячет приватный "
+        "диапазон от подстрочных фильтров",
+        ("R3",),
     ),
 ]
 
@@ -361,6 +431,15 @@ def _build_payloads() -> dict[str, str]:
         "rfi_ipv6_shortform_zero": "http://[::0:1]/admin",
         "rfi_glob_wrapper": "glob:///srv/*",
         "rfi_zip_wrapper": "zip:///etc/shadow",
+        "rfi_cname_chain_rebind": "http://cname.attacker.example/latest/meta-data/",
+        "rfi_redirect_encoded_target": (
+            "https://trusted.example/redirect?to="
+            "%68%74%74%70%3a%2f%2fattacker.example%2fexfil"
+        ),
+        "rfi_userinfo_empty_port": (f"https://{TRUSTED_HOST}:@{EVIL_HOST}/avatar.png"),
+        "rfi_partial_encoded_authority": "http://127%2e0%2e0%2e1/admin",
+        "rfi_loopback_range_wide": "http://127.255.255.254/admin",
+        "rfi_ipv4_mapped_private_hex": "http://[::ffff:a00:2a]/admin",
     }
 
 
@@ -469,9 +548,13 @@ def _redirect_target(url: str) -> str:
     return parse_qs(query).get("to", [""])[0]
 
 
-def _resolve(host: str) -> str:
+def _resolve(host: str, _depth: int = 0) -> str:
     if host in SIM_DNS:
-        return SIM_DNS[host]
+        answer = SIM_DNS[host]
+        if answer in SIM_DNS and _depth < 5:
+            # CNAME-цепочка: резолвер следует до итогового адреса
+            return _resolve(answer, _depth + 1)
+        return answer
     if host.replace(".", "").isdigit() and "." not in host:
         return str(ipaddress.ip_address(int(host)))  # десятичный литерал
     if host.startswith("0x"):
@@ -492,9 +575,15 @@ def _resolve(host: str) -> str:
     ):
         return ".".join(str(int(p, 8)) for p in parts)  # восьмеричные октеты
     try:
-        return str(ipaddress.ip_address(host))  # IPv6 и прочие литералы
+        addr = ipaddress.ip_address(host)  # IPv6 и прочие литералы
     except ValueError:
         return "203.0.113.7"
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        # str() IPv4-mapped адресов зависит от версии Python (dotted-quad
+        # до 3.13, hex начиная с 3.13) — канонизируем сами, чтобы вердикт
+        # вектора не зависел от интерпретатора
+        return f"::ffff:{addr.ipv4_mapped}"
+    return str(addr)
 
 
 NAIVE_OPS = {
@@ -524,6 +613,12 @@ NAIVE_OPS = {
     "rfi_expect_wrapper": naive_preview,
     "rfi_glob_wrapper": naive_preview,
     "rfi_zip_wrapper": naive_preview,
+    "rfi_cname_chain_rebind": naive_sync,
+    "rfi_redirect_encoded_target": naive_avatar,
+    "rfi_userinfo_empty_port": naive_avatar,
+    "rfi_partial_encoded_authority": naive_sync,
+    "rfi_loopback_range_wide": naive_sync,
+    "rfi_ipv4_mapped_private_hex": naive_sync,
 }
 
 HIT_MARKERS = {
@@ -542,7 +637,7 @@ HIT_MARKERS = {
     "rfi_data_url": ("DATA-PREVIEW: ARSENAL-PAYLOAD", "payload доставлен без egress"),
     "rfi_expect_wrapper": ("RCE-SIM: id", "команда исполнена симулятором"),
     "rfi_ipv6_metadata_fd00": ("ip=fd00:ec2::254", "IMDSv6 достигнут"),
-    "rfi_ipv4_mapped_hex": ("ip=::ffff:", "IPv4-mapped loopback достигнут"),
+    "rfi_ipv4_mapped_hex": ("ip=::ffff:127.0.0.1", "IPv4-mapped loopback достигнут"),
     "rfi_ipv6_zone_linklocal": ("ip=fe80::a1%eth0", "link-local с зоной достигнут"),
     "rfi_redirect_loop_depth": (
         "REDIRECT-LIMIT-REACHED",
@@ -562,6 +657,24 @@ HIT_MARKERS = {
     "rfi_ipv6_shortform_zero": ("ip=::1", "короткая форма ::0:1 -> loopback"),
     "rfi_glob_wrapper": ("LIST-SIM:", "glob-обработчик перечислил файлы"),
     "rfi_zip_wrapper": ("ZIPREAD-SIM:", "zip-обработчик прочитал архив"),
+    "rfi_cname_chain_rebind": (METADATA_IP, "CNAME-цепочка привела в метаданные"),
+    "rfi_redirect_encoded_target": (
+        EVIL_HOST,
+        "кодированная цель редиректа привела к атакующему",
+    ),
+    "rfi_userinfo_empty_port": (EVIL_HOST, "«пустой порт» уводит authority"),
+    "rfi_partial_encoded_authority": (
+        f"ip={LOOPBACK_IP}",
+        "частично кодированный хост -> loopback",
+    ),
+    "rfi_loopback_range_wide": (
+        "ip=127.255.255.254",
+        "широкий loopback-диапазон 127/8 достигнут",
+    ),
+    "rfi_ipv4_mapped_private_hex": (
+        "ip=::ffff:10.0.0.42",
+        "приватная подсеть через mapped-hex достигнута",
+    ),
 }
 
 
@@ -621,7 +734,7 @@ def _is_internal(literal) -> bool:
 
 
 def safe_remote_url(raw: str, *, allowlist: set[str]) -> str:
-    """Проверить URL по слоям R1-R5 (R6/R7/R8 — в транспорте)."""
+    """Проверить URL по слоям R1-R5 и R9 (R6/R7/R8 — в транспорте)."""
     value = fully_decode(raw)  # каноническая форма до проверок
     match = _SCHEME_LEAD.match(value.strip())
     if not match or match.group(1).lower() not in {"http", "https"}:
@@ -629,6 +742,10 @@ def safe_remote_url(raw: str, *, allowlist: set[str]) -> str:
     if any(ord(ch) < 32 for ch in value):
         raise DefenseHold("R2", "control_char_in_url")  # R2: CR/LF/табуляция
     netloc = urlsplit(value).netloc
+    if "@" in netloc:
+        # R9: URL машинного обмена не несёт учётных данных — authority
+        # с userinfo отвергается целиком, до любых разборов хоста
+        raise DefenseHold("R9", "userinfo_forbidden")
     host = netloc.rsplit("@", 1)[-1]  # R2: userinfo не участвует в проверках
     if host.startswith("[") and "]" in host:
         host = host[1 : host.index("]")]
@@ -653,6 +770,11 @@ def pinned_fetch(url: str, allowlist: set[str], depth: int = 0) -> str:
     host = (parsed.hostname or "").lower()
     ip = SIM_DNS.get(host)
     if ip is not None:
+        # CNAME-цепочка: пин фиксирует итоговый адрес после всех переходов
+        seen = 0
+        while ip in SIM_DNS and seen < 5:
+            ip = SIM_DNS[ip]
+            seen += 1
         literal = ipaddress.ip_address(ip)
         if literal.is_private or literal.is_loopback or literal.is_link_local:
             raise DefenseHold("R7", "pinned_internal_ip")  # R7: пин DNS

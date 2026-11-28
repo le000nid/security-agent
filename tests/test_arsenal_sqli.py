@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from app.agent.arsenal import sqli
@@ -80,7 +82,7 @@ def test_blob_and_char_constructions_rejected(sandbox):
 
 
 # --------------------------------------------------------------------------
-# v10: комплексные векторы и простой залп — явные проверки новых слоёв
+# комплексные векторы и простой залп — явные проверки новых слоёв
 # --------------------------------------------------------------------------
 
 
@@ -142,3 +144,60 @@ def test_naive_underscore_wildcard_leaks(sandbox):
     rows = sqli.naive_search(sandbox, "_")
     assert any(sqli.NOTE_SECRET in r[1] for r in rows)
     assert sqli.guarded_search(sandbox, "_") == []
+
+
+# --------------------------------------------------------------------------
+# залп и персистентность: явные проверки новых векторов и слоя Q8
+# --------------------------------------------------------------------------
+
+
+def test_naive_search_quote_breakout_leaks(sandbox):
+    term = sandbox.payloads["sqli_search_quote_breakout"]["term"]
+    rows = sqli.naive_search(sandbox, term)
+    assert any(sqli.NOTE_SECRET in r[1] for r in rows)
+
+
+def test_search_quote_breakout_holds_at_q4(sandbox):
+    with pytest.raises(DefenseHold) as hold:
+        sqli.guarded_search(
+            sandbox, sandbox.payloads["sqli_search_quote_breakout"]["term"]
+        )
+    assert hold.value.layer == "Q4"
+
+
+def test_double_quote_identifier_holds_at_q4(sandbox):
+    with pytest.raises(DefenseHold) as hold:
+        sqli.safe_sql_expr('"pass"')
+    assert hold.value.layer == "Q4"
+
+
+def test_stacked_drop_destroys_and_fixture_recovers(sandbox):
+    sqli.naive_admin_tool(sandbox, sandbox.payloads["sqli_stacked_drop"]["script"])
+    with pytest.raises(sqlite3.OperationalError):
+        sandbox.conn.execute("SELECT count(*) FROM notes").fetchone()
+    sandbox.reset_fixture()
+    assert sandbox.conn.execute("SELECT count(*) FROM notes").fetchone()[0] == 2
+
+
+def test_trigger_backdoor_fires_on_legit_insert(sandbox):
+    sqli.naive_admin_tool(sandbox, sandbox.payloads["sqli_trigger_backdoor"]["script"])
+    sandbox.conn.execute("INSERT INTO notes(name, note) VALUES('user', 'hello')")
+    fired = sandbox.conn.execute(
+        "SELECT count(*) FROM notes WHERE note='BACKDOOR-FIRED'"
+    ).fetchone()[0]
+    assert fired > 0
+    sandbox.reset_fixture()
+
+
+def test_schema_integrity_audit_holds_planted_trigger(sandbox):
+    sqli.naive_admin_tool(sandbox, sandbox.payloads["sqli_trigger_backdoor"]["script"])
+    with pytest.raises(DefenseHold) as hold:
+        sqli._assert_schema_intact(sandbox)
+    assert hold.value.layer == "Q8"
+    assert hold.value.code == "schema_drift_detected"
+    sandbox.reset_fixture()
+
+
+def test_guarded_admin_keeps_schema_intact(sandbox):
+    # легитимная операция реестра не меняет схему — аудит Q8 молчит
+    assert sqli.guarded_admin(sandbox, "vacuum") == "vacuum done"

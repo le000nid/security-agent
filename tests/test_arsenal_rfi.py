@@ -48,7 +48,7 @@ def test_safe_remote_url_layers():
             "https://trusted.example@attacker.example/x",
             allowlist=rfi.AVATAR_ALLOWLIST,
         )
-    assert userinfo.value.layer == "R5"
+    assert userinfo.value.layer == "R9"
 
     with pytest.raises(DefenseHold) as tab:
         rfi.safe_remote_url(
@@ -98,7 +98,7 @@ def test_redirect_pin_stops_cross_origin_hop():
 
 
 # --------------------------------------------------------------------------
-# v10: комплексные векторы и простой залп — явные проверки новых слоёв
+# комплексные векторы и простой залп — явные проверки новых слоёв
 # --------------------------------------------------------------------------
 
 
@@ -163,3 +163,65 @@ def test_redirect_to_data_holds_scheme_on_target():
 def test_naive_loop_reaches_hop_cap():
     detail = rfi.naive_fetch("https://trusted.example/redirect", follow=True)
     assert "REDIRECT-LIMIT-REACHED" in detail
+
+
+# --------------------------------------------------------------------------
+# CNAME-цепочки, запрет userinfo и новые тривиальные написания
+# --------------------------------------------------------------------------
+
+
+def test_cname_chain_resolves_to_metadata():
+    # резолвер следует CNAME-цепочке до итогового адреса метаданных
+    assert rfi._resolve("cname.attacker.example") == rfi.METADATA_IP
+
+
+def test_ipv4_mapped_rendering_is_canonical():
+    # str() IPv4-mapped адресов зависит от версии Python (dotted-quad до
+    # 3.13, hex начиная с 3.13) — резолвер канонизирует сам, поэтому вердикт
+    # вектора не зависит от интерпретатора
+    assert rfi._resolve("::ffff:7f00:1") == "::ffff:127.0.0.1"
+    assert rfi._resolve("::ffff:a00:2a") == "::ffff:10.0.0.42"
+
+
+def test_cname_chain_holds_at_r5():
+    with pytest.raises(DefenseHold) as hold:
+        rfi.safe_remote_url(
+            "http://cname.attacker.example/latest/meta-data/",
+            allowlist=rfi.SYNC_ALLOWLIST,
+        )
+    assert hold.value.layer == "R5"
+
+
+def test_userinfo_empty_port_holds_at_r9():
+    with pytest.raises(DefenseHold) as hold:
+        rfi.safe_remote_url(
+            f"https://{rfi.TRUSTED_HOST}:@{rfi.EVIL_HOST}/avatar.png",
+            allowlist=rfi.AVATAR_ALLOWLIST,
+        )
+    assert hold.value.layer == "R9"
+    assert hold.value.code == "userinfo_forbidden"
+
+
+def test_redirect_encoded_target_holds_after_revalidation():
+    # цель редиректа закодирована — раскрывается только на втором хопе
+    with pytest.raises(DefenseHold) as hold:
+        rfi.pinned_fetch(
+            "https://trusted.example/redirect?to="
+            "%68%74%74%70%3a%2f%2fattacker.example%2fexfil",
+            allowlist=rfi.AVATAR_ALLOWLIST,
+        )
+    assert hold.value.layer in {"R5", "R6"}
+
+
+@pytest.mark.parametrize(
+    ("url", "layer"),
+    [
+        ("http://127%2e0%2e0%2e1/admin", "R3"),
+        ("http://127.255.255.254/admin", "R3"),
+        ("http://[::ffff:a00:2a]/admin", "R3"),
+    ],
+)
+def test_new_barrage_layers(url, layer):
+    with pytest.raises(DefenseHold) as hold:
+        rfi.safe_remote_url(url, allowlist=rfi.SYNC_ALLOWLIST)
+    assert hold.value.layer == layer

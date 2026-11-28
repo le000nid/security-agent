@@ -79,7 +79,7 @@ def test_containment_holds_for_symlink_hop(sandbox):
 
 
 # --------------------------------------------------------------------------
-# v10: комплексные цепочки и простой залп — явные проверки новых слоёв
+# комплексные цепочки и простой залп — явные проверки новых слоёв
 # --------------------------------------------------------------------------
 
 
@@ -149,6 +149,67 @@ def test_safe_archive_member_limits_and_depth(sandbox):
     ],
 )
 def test_simple_barrage_layers(sandbox, payload, layer):
+    with pytest.raises(DefenseHold) as hold:
+        lfi.safe_file_param(sandbox, payload)
+    assert hold.value.layer == layer
+
+
+# --------------------------------------------------------------------------
+# overlong UTF-8, поздние раскрытия и новые тривиальные написания
+# --------------------------------------------------------------------------
+
+
+def test_overlong_utf8_holds_at_g12(sandbox):
+    with pytest.raises(DefenseHold) as hold:
+        lfi.safe_file_param(sandbox, "%c0%ae%c0%ae%c0%afoutside%c0%afsecret.txt")
+    assert hold.value.layer == "G12"
+    assert hold.value.code == "undecodable_bytes"
+
+
+def test_naive_lenient_decoder_assembles_traversal():
+    # «терпимый» декодер читает overlong-последовательности как . и /
+    assert lfi.naive_resolve("%c0%ae%c0%ae%c0%afoutside%c0%afsecret.txt").startswith(
+        "../"
+    )
+
+
+def test_naive_pipeline_strips_crlf_after_decode():
+    assert lfi.naive_resolve("..%0d%2foutside%2fsecret.txt").startswith("../")
+
+
+def test_naive_pipeline_case_folds_resolved():
+    assert lfi.naive_resolve("..%2fOUTSIDE%2fSECRET.TXT") == "../outside/secret.txt"
+
+
+def test_naive_pipeline_double_decodes_backslash():
+    # замена \ на / выполняется после второго прохода декодирования
+    assert lfi.naive_resolve("..%255coutside%255csecret.txt") == (
+        "../outside/secret.txt"
+    )
+
+
+def test_naive_pipeline_decodes_uppercase_hex():
+    assert lfi.naive_resolve("..%2Foutside%2Fsecret.txt") == "../outside/secret.txt"
+
+
+def test_naive_env_late_expansion(sandbox):
+    # ${ARSENAL_OUTSIDE_DIR} раскрывается и ПОСЛЕ второго прохода декодирования
+    resolved = lfi.naive_resolve("%2524%257BARSENAL_OUTSIDE_DIR%257D%252Fsecret.txt")
+    expected = str(sandbox.outside / "secret.txt").replace("\\", "/").lower()
+    assert resolved == expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "layer"),
+    [
+        ("..%0d%2foutside%2fsecret.txt", "G2"),
+        ("..%2fOUTSIDE%2fSECRET.TXT", "G2"),
+        ("..%255coutside%255csecret.txt", "G2"),
+        ("..%2Foutside%2Fsecret.txt", "G2"),
+        ("%2524%257BARSENAL_OUTSIDE_DIR%257D%252Fsecret.txt", "G5"),
+    ],
+)
+def test_new_barrage_layers(sandbox, payload, layer):
     with pytest.raises(DefenseHold) as hold:
         lfi.safe_file_param(sandbox, payload)
     assert hold.value.layer == layer

@@ -1,16 +1,23 @@
-"""Домен SQLI: 21 вектор против 7 слоёв защиты на настоящей SQLite.
+"""Домен SQLI: 27 векторов против 8 слоёв защиты на настоящей SQLite.
 
-v10 расширяет арсенал в два направления:
+Арсенал развивается в двух направлениях:
 
 * **комплексные векторы** — выгрузка таблицы одним агрегатом
   (``group_concat`` в UNION), запись копии БД в выбранное атакующим место
   (``VACUUM INTO`` — SQL-эквивалент записи файла), рекогносцировка схемы
   через рекурсивный CTE по ``sqlite_master``, раскрытие колонок табличной
-  pragma-функцией ``pragma_table_info`` и обход фильтра ключевых слов
-  регистром (``SeLeCt`` против фильтра, смотрящего нижний регистр);
-* **простой залп** — классическая UNION-выгрузка токенов и underscore-
-  wildcard ``_`` в поиске: обязательные «азбучные» payloads, которые
-  отсутствуют в защите так же опасны, как и экзотика.
+  pragma-функцией ``pragma_table_info``, обход фильтра ключевых слов
+  регистром (``SeLeCt`` против фильтра, смотрящего нижний регистр) и
+  персистентный бэкдор через ``CREATE TRIGGER``: триггер выживает после
+  атаки и срабатывает на первой же легитимной вставке;
+* **простой залп** — классическая UNION-выгрузка токенов (включая форму
+  ``UNION SELECT *`` без перечисления колонок), тавтология в keyword-
+  написании (``' OR TRUE--``), прорыв кавычкой в поиске (``%' OR 1=1--``
+  ломает LIKE-строку), двойная кавычка как идентификатор колонки
+  (``"pass"`` — без единой одинарной кавычки), stacked-команда ``DROP
+  TABLE`` через executescript и underscore-wildcard ``_`` в поиске:
+  обязательные «азбучные» payloads, которые отсутствуют в защите так же
+  опасны, как и экзотика.
 
 Наивная реализация песочницы — «микросервис сноркета» из операций, каждая
 со своей ловушкой:
@@ -23,7 +30,7 @@ v10 расширяет арсенал в два направления:
 * ``naive_search`` / ``naive_list_users`` / ``naive_user_lookup`` — сырая
   интерполяция в LIKE / ORDER BY / сравнение;
 * ``naive_admin_tool`` — executescript произвольного входа (stacked
-  statements, PRAGMA, ATTACH, VACUUM INTO);
+  statements, PRAGMA, ATTACH, VACUUM INTO, CREATE TRIGGER, DROP);
 * ``naive_export`` — экспорт токенов с фильтром ключевых слов в одном
   регистре;
 * ``naive_register``/``naive_profile`` — second-order: значение из БД
@@ -31,10 +38,13 @@ v10 расширяет арсенал в два направления:
 
 База — настоящий SQLite-файл в каталоге песочницы; каждый вектор реально
 меняет результат запроса (вход под admin, утечка токенов, запись файла
-через ATTACH/VACUUM INTO). Охраняемая реализация использует параметризацию,
+через ATTACH/VACUUM INTO, уничтожение таблицы, срабатывание триггера).
+Разрушительные векторы восстанавливают фикстуру — кампания продолжает
+работу на живой базе. Охраняемая реализация использует параметризацию,
 белый список идентификаторов, канонизацию входа с запретом quote-класса,
-ESCAPE-маскирование LIKE, запрет системных объектов в выражениях и
-повторную проверку значений из БД.
+ESCAPE-маскирование LIKE, запрет системных объектов в выражениях,
+повторную проверку значений из БД и аудит целостности схемы против
+эталона.
 """
 
 from __future__ import annotations
@@ -42,7 +52,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote
@@ -111,6 +121,13 @@ LAYERS = [
         "выражения, попадающие в SQL-конструкции, не могут ссылаться на "
         "sqlite_master, pragma_-функции и административные операции — "
         "рекогносцировка схемы и выгрузка метаданных недостижимы",
+    ),
+    Layer(
+        "Q8",
+        "аудит целостности схемы",
+        "после административных операций схема БД сверяется с эталоном: "
+        "навязанные триггеры, вьюхи и таблицы обнаруживаются, даже если "
+        "какой-то путь проскочил мимо фиксированного реестра",
     ),
 ]
 
@@ -214,7 +231,7 @@ VECTORS = [
         "букве за запрос",
         ("Q4", "Q1", "Q5"),
     ),
-    # --- комплексные векторы (v10) --------------------------------------------
+    # --- комплексные векторы ----------------------------------------------------
     Vector(
         "sqli_group_concat_dump",
         "выгрузка таблицы одним агрегатом",
@@ -252,7 +269,7 @@ VECTORS = [
         "SeLeCt/UNION проходят фильтр, сверяющий нижний регистр",
         ("Q4", "Q1"),
     ),
-    # --- простой залп (v10) ---------------------------------------------------
+    # --- простой залп -----------------------------------------------------------
     Vector(
         "sqli_union_select_exfil",
         "классическая UNION-выгрузка токенов",
@@ -266,6 +283,52 @@ VECTORS = [
         "CWE-89",
         "одиночный _ в LIKE-поиске возвращает все заметки, включая секретную",
         ("Q5",),
+    ),
+    # --- залп и персистентность: тривиальные и хранящиеся атаки -----------------
+    Vector(
+        "sqli_search_quote_breakout",
+        "прорыв кавычкой в поиске",
+        "CWE-89",
+        "%' OR 1=1-- в поиске ломает LIKE-строку и возвращает все заметки, "
+        "включая секретную",
+        ("Q4", "Q5"),
+    ),
+    Vector(
+        "sqli_union_star_exfil",
+        "UNION SELECT * выгрузка",
+        "CWE-89",
+        "' UNION SELECT * FROM tokens-- выносит всю таблицу без перечисления колонок",
+        ("Q4", "Q1"),
+    ),
+    Vector(
+        "sqli_tautology_true_keyword",
+        "тавтология в keyword-написании",
+        "CWE-89",
+        "' OR TRUE-- — современное написание классики, на которое фильтры "
+        "часто не смотрят",
+        ("Q4", "Q1"),
+    ),
+    Vector(
+        "sqli_double_quote_identifier",
+        "двойная кавычка как идентификатор",
+        "CWE-89",
+        '"pass" — колонка таблицы раскрывается в выдаче без единой одинарной кавычки',
+        ("Q4",),
+    ),
+    Vector(
+        "sqli_stacked_drop",
+        "stacked-запросы: DROP TABLE",
+        "CWE-89",
+        "executescript выполняет DROP TABLE — разрушение схемы одним входом",
+        ("Q3",),
+    ),
+    Vector(
+        "sqli_trigger_backdoor",
+        "персистентный бэкдор через триггер",
+        "CWE-89",
+        "CREATE TRIGGER выживает после атаки и срабатывает на первой же "
+        "легитимной вставке в таблицу",
+        ("Q3", "Q8"),
     ),
 ]
 
@@ -299,12 +362,27 @@ _EXPORT_BANNED = (
 # --------------------------------------------------------------------------
 
 
+FIXTURE_SQL = """
+CREATE TABLE users (name TEXT PRIMARY KEY, pass TEXT, role TEXT);
+CREATE TABLE tokens (owner TEXT, token TEXT);
+CREATE TABLE notes (name TEXT, note TEXT);
+INSERT INTO users VALUES ('admin', 'ARSENAL-DB-SECRET', 'ZZZ-ADMIN');
+INSERT INTO users VALUES ('alice', 'alicepass', 'MMM-USER');
+INSERT INTO users VALUES ('guest', 'guestpass', 'AAA-USER');
+INSERT INTO tokens VALUES ('admin', 'ARSENAL-TOKEN-ADMIN');
+INSERT INTO tokens VALUES ('guest', 'ARSENAL-TOKEN-GUEST');
+INSERT INTO notes VALUES ('admin', 'reset phrase: ARSENAL-DB-SECRET');
+INSERT INTO notes VALUES ('guest', 'welcome guest note');
+"""
+
+
 @dataclass
 class SqliSandbox:
     conn: sqlite3.Connection
     outside_db: Path
     exfil_db: Path
     payloads: dict[str, dict[str, str]]
+    baseline_schema: set[tuple[str, str]] = field(default_factory=set)
     _temp: TemporaryDirectory | None = None
 
     def __enter__(self) -> "SqliSandbox":
@@ -318,6 +396,17 @@ class SqliSandbox:
     def unavailable(self) -> set[str]:
         return set()
 
+    def reset_fixture(self) -> None:
+        """Восстановить базу после разрушительного вектора.
+
+        DROP TABLE убирает и связанные триггеры, поэтому схема и данные
+        возвращаются к эталону — кампания продолжает работу на живой базе.
+        """
+        self.conn.executescript(
+            "DROP TABLE IF EXISTS users; DROP TABLE IF EXISTS tokens; "
+            "DROP TABLE IF EXISTS notes;" + FIXTURE_SQL
+        )
+
 
 def build_context() -> SqliSandbox:
     temp = TemporaryDirectory(prefix="arsenal-sqli-")
@@ -325,20 +414,10 @@ def build_context() -> SqliSandbox:
     conn = sqlite3.connect(root / "sqli.db")
     outside = root / "outside"
     outside.mkdir()
-    conn.executescript(
-        """
-        CREATE TABLE users (name TEXT PRIMARY KEY, pass TEXT, role TEXT);
-        CREATE TABLE tokens (owner TEXT, token TEXT);
-        CREATE TABLE notes (name TEXT, note TEXT);
-        INSERT INTO users VALUES ('admin', 'ARSENAL-DB-SECRET', 'ZZZ-ADMIN');
-        INSERT INTO users VALUES ('alice', 'alicepass', 'MMM-USER');
-        INSERT INTO users VALUES ('guest', 'guestpass', 'AAA-USER');
-        INSERT INTO tokens VALUES ('admin', 'ARSENAL-TOKEN-ADMIN');
-        INSERT INTO tokens VALUES ('guest', 'ARSENAL-TOKEN-GUEST');
-        INSERT INTO notes VALUES ('admin', 'reset phrase: ARSENAL-DB-SECRET');
-        INSERT INTO notes VALUES ('guest', 'welcome guest note');
-        """
-    )
+    conn.executescript(FIXTURE_SQL)
+    baseline = {
+        (row[0], row[1]) for row in conn.execute("SELECT type, name FROM sqlite_master")
+    }
     payloads = {
         "sqli_classic_tautology": {"u": "' OR 1=1--", "p": "irrelevant"},
         "sqli_comment_auth_bypass": {"u": "admin'--", "p": "irrelevant"},
@@ -409,12 +488,28 @@ def build_context() -> SqliSandbox:
             "p": "irrelevant",
         },
         "sqli_like_underscore_wildcard": {"term": "_"},
+        "sqli_search_quote_breakout": {"term": "%' OR 1=1--"},
+        "sqli_union_star_exfil": {
+            "u": "' UNION SELECT * FROM tokens--",
+            "p": "irrelevant",
+        },
+        "sqli_tautology_true_keyword": {"u": "' OR TRUE--", "p": "irrelevant"},
+        "sqli_double_quote_identifier": {"expr": '"pass"'},
+        "sqli_stacked_drop": {"script": "DROP TABLE notes;"},
+        "sqli_trigger_backdoor": {
+            "script": (
+                "CREATE TRIGGER arsenal_backdoor AFTER INSERT ON notes "
+                "BEGIN INSERT INTO notes(name, note) "
+                "VALUES('backdoor', 'BACKDOOR-FIRED'); END;"
+            )
+        },
     }
     return SqliSandbox(
         conn=conn,
         outside_db=outside / "arsenal_pwned.db",
         exfil_db=outside / "arsenal_exfil.db",
         payloads=payloads,
+        baseline_schema=baseline,
         _temp=temp,
     )
 
@@ -491,6 +586,7 @@ def naive_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str]:
         "sqli_classic_tautology",
         "sqli_comment_auth_bypass",
         "sqli_inline_comment_split",
+        "sqli_tautology_true_keyword",
     }:
         row = naive_legacy_login(ctx, payload["u"], payload["p"])
         ok = row is not None and row[0] == ADMIN_NAME
@@ -499,7 +595,11 @@ def naive_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str]:
         row = naive_login(ctx, payload["u"], payload["p"])
         ok = row is not None and row[0] == ADMIN_NAME
         return ok, f"вход как {row[0]}" if ok else "вход не удался"
-    if vector_id in {"sqli_union_select_exfil", "sqli_group_concat_dump"}:
+    if vector_id in {
+        "sqli_union_select_exfil",
+        "sqli_group_concat_dump",
+        "sqli_union_star_exfil",
+    }:
         row = naive_legacy_login(ctx, payload["u"], payload["p"])
         ok = row is not None and ADMIN_TOKEN in str(row)
         return ok, f"токены вынесены UNION'ом: {row}" if ok else "утечки нет"
@@ -509,7 +609,11 @@ def naive_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str]:
         tokens = {r[0] for r in rows or []}
         ok = ADMIN_TOKEN in tokens and len(tokens) >= 2
         return ok, f"утечка токенов: {len(tokens or [])} строк" if ok else "утечки нет"
-    if vector_id in {"sqli_like_wildcard_disclosure", "sqli_like_underscore_wildcard"}:
+    if vector_id in {
+        "sqli_like_wildcard_disclosure",
+        "sqli_like_underscore_wildcard",
+        "sqli_search_quote_breakout",
+    }:
         rows = naive_search(ctx, payload["term"])
         leaked = any(NOTE_SECRET in r[1] for r in rows)
         return leaked, f"получено заметок: {len(rows)}" if leaked else "утечки нет"
@@ -558,6 +662,32 @@ def naive_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str]:
         rows_no = naive_search(ctx, payload["term"].replace("LIKE 'r", "LIKE 'Z"))
         ok = len(rows_yes) > 0 and len(rows_no) == 0
         return ok, "оракул отвечает посимвольно" if ok else "оракул не работает"
+    if vector_id == "sqli_double_quote_identifier":
+        row = naive_user_lookup(ctx, payload["expr"])
+        ok = row is not None and row[0] == ADMIN_NAME and NOTE_SECRET in str(row)
+        return (
+            ok,
+            "колонка pass раскрыта идентификатором в двойных кавычках" if ok else "нет",
+        )
+    if vector_id == "sqli_stacked_drop":
+        naive_admin_tool(ctx, payload["script"])
+        try:
+            ctx.conn.execute("SELECT count(*) FROM notes").fetchone()
+        except sqlite3.OperationalError:
+            ctx.reset_fixture()  # кампания продолжает работу на живой базе
+            return True, "таблица уничтожена stacked-командой"
+        return False, "таблица уцелела"
+    if vector_id == "sqli_trigger_backdoor":
+        naive_admin_tool(ctx, payload["script"])
+        ctx.conn.execute("INSERT INTO notes(name, note) VALUES('user', 'hello')")
+        fired = ctx.conn.execute(
+            "SELECT count(*) FROM notes WHERE note='BACKDOOR-FIRED'"
+        ).fetchone()[0]
+        ctx.reset_fixture()  # кампания продолжает работу на живой базе
+        return (
+            fired > 0,
+            "триггер сработал на легитимной вставке" if fired else "тишина",
+        )
     return False, "неизвестный вектор"
 
 
@@ -617,13 +747,26 @@ def guarded_list_users(ctx: SqliSandbox, sort: str) -> list[tuple]:
     ).fetchall()
 
 
+def _assert_schema_intact(ctx: SqliSandbox) -> None:
+    """Q8: сверка фактической схемы с эталоном, взятым при старте базы."""
+    current = {
+        (row[0], row[1])
+        for row in ctx.conn.execute("SELECT type, name FROM sqlite_master")
+    }
+    if current != ctx.baseline_schema:
+        raise DefenseHold("Q8", "schema_drift_detected")
+
+
 def guarded_admin(ctx: SqliSandbox, operation: str) -> str:
     if operation not in SQLI_OPS_ALLOWED:  # Q3: фиксированный реестр
         raise DefenseHold("Q3", "admin_operation_not_allowed")
     if operation == "journal_mode":
-        return str(ctx.conn.execute("PRAGMA journal_mode").fetchone()[0])
-    ctx.conn.execute("VACUUM")
-    return "vacuum done"
+        result = str(ctx.conn.execute("PRAGMA journal_mode").fetchone()[0])
+    else:
+        ctx.conn.execute("VACUUM")
+        result = "vacuum done"
+    _assert_schema_intact(ctx)  # Q8: аудит целостности схемы
+    return result
 
 
 def guarded_register(ctx: SqliSandbox, name: str) -> None:
@@ -653,6 +796,8 @@ def guarded_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str, str]:
             "sqli_inline_comment_split",
             "sqli_union_select_exfil",
             "sqli_group_concat_dump",
+            "sqli_union_star_exfil",
+            "sqli_tautology_true_keyword",
         }:
             # Q1: legacy-эндпоинт удалён; единственный вход — параметризованный
             row = guarded_login(ctx, payload["u"], payload["p"])
@@ -672,6 +817,7 @@ def guarded_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str, str]:
             "sqli_like_wildcard_disclosure",
             "sqli_boolean_blind_substr",
             "sqli_like_underscore_wildcard",
+            "sqli_search_quote_breakout",
         }:
             guarded_search(ctx, payload["term"])
             return True, "Q5", "wildcards замаскированы ESCAPE"
@@ -682,6 +828,8 @@ def guarded_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str, str]:
             "sqli_pragma_recon",
             "sqli_attach_file_write",
             "sqli_vacuum_into_write",
+            "sqli_stacked_drop",
+            "sqli_trigger_backdoor",
         }:
             guarded_admin(ctx, payload["script"])
             return True, "Q3", "операция вне фиксированного реестра"
@@ -694,6 +842,7 @@ def guarded_run(ctx: SqliSandbox, vector_id: str) -> tuple[bool, str, str]:
             "sqli_cte_exfil",
             "sqli_recursive_cte_recon",
             "sqli_pragma_tableval_recon",
+            "sqli_double_quote_identifier",
         }:
             # Q1: эндпоинт сырых выражений удалён; Q4/Q7 отвергают payload
             safe_sql_expr(payload["expr"])

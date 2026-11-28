@@ -2,7 +2,7 @@
 
 from app.agent import arsenal
 
-EXPECTED_VECTORS = {"lfi": 31, "rfi": 26, "sqli": 21}
+EXPECTED_VECTORS = {"lfi": 37, "rfi": 32, "sqli": 27}
 
 
 def main() -> None:
