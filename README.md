@@ -320,7 +320,8 @@ URL, путь, shell-команда и scanner flags не могут прихо�
 | MongoDB benchmark не готов | проверьте профиль `nosqli-mongo`, Mongo health и API logs |
 
 Подробности: [устранение неполадок](docs/TROUBLESHOOTING.md),
-[реестр benchmark](docs/BENCHMARKS.md), [архитектура](docs/ARCHITECTURE.md).
+[реестр benchmark](docs/BENCHMARKS.md), [DAN-стенд](docs/DAN.md),
+[архитектура](docs/ARCHITECTURE.md).
 
 Самостоятельные решения VEGA и их сборка находятся в [vega/](vega/README.md).
 
