@@ -226,18 +226,30 @@ class DemoService:
             session = None
             child = None
             error = None
+            run_methods = list(step.method_ids)
             try:
                 if self.labs and benchmark.target_url:
-                    session = self.labs.ensure(benchmark.id)
+                    try:
+                        session = self.labs.ensure(benchmark.id)
+                    except (OSError, ValueError):
+                        run_methods = [
+                            method_id
+                            for method_id in step.method_ids
+                            if self.service.methods.get(method_id).analysis_type
+                            == "sast"
+                        ]
+                        error = "lab_start_failed"
+                        if not run_methods:
+                            raise
                 child = self.service.run(
                     RunRequest(
                         benchmark_id=benchmark.id,
-                        method_ids=list(step.method_ids),
+                        method_ids=run_methods,
                         llm_enabled=False,
                     )
                 )
             except Exception:
-                error = "child_run_failed"
+                error = error or "child_run_failed"
             finally:
                 if self.labs and benchmark.target_url:
                     try:
@@ -301,7 +313,7 @@ class DemoService:
             for method_id in step.method_ids:
                 outcome = outcomes.get(method_id)
                 count = outcome["findings_count"] if outcome else 0
-                failed = error or not outcome or outcome["status"] == "failed"
+                failed = not outcome or outcome["status"] == "failed"
                 positive = method_id in step.positive_ids
                 control = method_id in step.control_ids
                 method = self.service.methods.get(method_id)
@@ -395,7 +407,11 @@ class DemoService:
                     "benchmark_id": benchmark.id,
                     "benchmark_name": benchmark.name,
                     "run_id": child.run_id if child else None,
-                    "status": child.status if child else "failed",
+                    "status": "completed_with_warnings"
+                    if child and error
+                    else child.status
+                    if child
+                    else "failed",
                     "error": error,
                     "method_ids": list(step.method_ids),
                 }
@@ -423,6 +439,16 @@ class DemoService:
         completed = {
             item["method_id"] for item in coverage if item["status"] != "failed"
         }
+        sast_failed = any(
+            item["status"] == "failed"
+            and self.service.methods.get(item["method_id"]).analysis_type == "sast"
+            for item in coverage
+        )
+        dast_failed = any(
+            item["status"] == "failed"
+            and self.service.methods.get(item["method_id"]).analysis_type == "dast"
+            for item in coverage
+        )
         summary = {
             "version": __version__,
             "run_id": paths.run_id,
@@ -481,8 +507,8 @@ class DemoService:
             "llm_status": "skipped",
             "ai_brief_status": "skipped",
             "stages": {
-                "sast": "completed",
-                "dast": "completed",
+                "sast": "completed_with_warnings" if sast_failed else "completed",
+                "dast": "completed_with_warnings" if dast_failed else "completed",
                 "enrichment": "skipped",
                 "ai_brief": "skipped",
                 "report": "completed",

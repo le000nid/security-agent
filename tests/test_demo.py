@@ -109,7 +109,7 @@ def test_demo_continues_after_lab_error_and_saves_child_reports(tmp_path, monkey
 
     class Labs:
         def ensure(self, benchmark_id):
-            if benchmark_id == "ssrf-lab":
+            if benchmark_id in {"ssrf-lab", "nosqli-dast"}:
                 raise ValueError("lab_start_failed")
             sessions.append(("start", benchmark_id))
             return "synthetic-session"
@@ -123,11 +123,29 @@ def test_demo_continues_after_lab_error_and_saves_child_reports(tmp_path, monkey
     repository = RunRepository(service.runs_dir)
     summary = repository.summary(result.run_id)
     assert summary["run_type"] == "demo"
+    assert summary["stages"]["dast"] == "completed_with_warnings"
+    assert summary["stages"]["sast"] == "completed"
     assert len(summary["selected_methods"]) == 54
     assert summary["targets_processed"] == len(summary["children"]) - 1
     assert any(
-        item["benchmark_id"] == "ssrf-lab" and item["status"] == "failed"
+        item["benchmark_id"] == "ssrf-lab"
+        and item["status"] == "completed_with_warnings"
         for item in summary["children"]
+    )
+    assert any(
+        item["benchmark_id"] == "nosqli-dast"
+        and item["status"] == "failed"
+        and item["error"] == "lab_start_failed"
+        for item in summary["children"]
+    )
+    ssrf = [item for item in summary["coverage"] if item["benchmark_id"] == "ssrf-lab"]
+    assert any(
+        item["method_id"].startswith("sast:") and item["status"] != "failed"
+        for item in ssrf
+    )
+    assert any(
+        item["method_id"].startswith("dast:") and item["status"] == "failed"
+        for item in ssrf
     )
     assert any(
         item["benchmark_id"] == "security-key-lab" and item["run_id"]
