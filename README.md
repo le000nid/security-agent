@@ -320,9 +320,9 @@ URL, путь, shell-команда и scanner flags не могут прихо�
 | MongoDB benchmark не готов | проверьте профиль `nosqli-mongo`, Mongo health и API logs |
 
 Подробности: [устранение неполадок](docs/TROUBLESHOOTING.md),
-[реестр benchmark](docs/BENCHMARKS.md), [архитектура](docs/ARCHITECTURE.md),
-[CTF-агенты](docs/CTF_AGENTS.md) — профили, встроенные в ядро приложения,
-[Арсенал](docs/ARSENAL.md) — 96 векторов атак и 29 слоёв защиты для LFI/RFI/SQLI.
+[реестр benchmark](docs/BENCHMARKS.md), [архитектура](docs/ARCHITECTURE.md).
+
+Самостоятельные решения VEGA и их сборка находятся в [vega/](vega/README.md).
 
 ## Модель безопасности и ограничения
 
@@ -336,33 +336,6 @@ URL, путь, shell-команда и scanner flags не могут прихо�
 - SSRF и DAN — simulation, Security Key — synthetic data.
 - Enrichment не меняет scanner identity.
 - Успешный baseline подтверждает учебные индикаторы, а не безопасность приложения.
-- Веб-слой прогоняет каждый вход через общий страж `app/http_guard.py`:
-  percent-декодирование до валидации (включая двойное кодирование), отказ
-  на control/NUL/недопустимый-UTF-8, проверка сегментов пути без
-  разделителей и traversal, доказательство контейнера пути после
-  canonicalization (symlink-hops и абсолютные пути не покидают базу),
-  запрет дублированных query-параметров (HPP), CR/LF-фильтр для
-  отражаемых значений. Атакующие векторы (обход фильтра пути, HPP,
-  double-decode, abs-path, null-byte, header injection) покрыты тестами
-  `tests/test_web_guard.py` против живых endpoints.
 
 Версия 0.4.1 остаётся локальной однопользовательской учебной платформой. Для
 production нужны отдельные auth, multi-user isolation, audit storage и deployment review.
-
-## CTF-агенты
-
-CTF-агенты встроены в ядро приложения (`app/agent/ctf/`): один движок,
-профили с функциональными именами (`git_history_recovery`,
-`path_filter_bypass`, `path_assembly_bypass`, `sqli_login_bypass`,
-`sqli_admin_bypass`, `sqli_auth_inversion`, `file_inspection`, `evidence`).
-
-```powershell
-python -m app.main ctf --list-profiles
-python -m app.main ctf --profile git_history_recovery
-python -m app.main ctf --profile path_filter_bypass --package dist/agent.zip
-```
-
-Standalone-сборки — `python scripts/build_ctf.py`; архив содержит ровно
-четыре файла (`run.sh`, `agent.json`, `agent.py`, `strategy.md`),
-стандартная библиотека только. Профили, лимиты и границы безопасности
-описаны в [CTF_AGENTS.md](docs/CTF_AGENTS.md).

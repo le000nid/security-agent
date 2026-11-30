@@ -6,7 +6,8 @@ import sys
 import pytest
 
 
-def _install_network_guard(monkeypatch):
+@pytest.fixture(autouse=True)
+def forbid_network(monkeypatch):
     original_connect = socket.socket.connect
 
     def reject(*_args, **_kwargs):
@@ -27,16 +28,3 @@ def _install_network_guard(monkeypatch):
         raise AssertionError("Real network access is forbidden in unit tests")
 
     monkeypatch.setattr(socket.socket, "connect", reject)
-    return original_connect
-
-
-@pytest.fixture(autouse=True)
-def forbid_network(request, monkeypatch):
-    """Loopback-only integration tests opt out via @pytest.mark.local_net."""
-    if "local_net" not in request.keywords:
-        _install_network_guard(monkeypatch)
-    yield None
-
-
-# direct programmatic access for tests that verify the guard itself
-forbid_network.__wrapped__ = _install_network_guard
