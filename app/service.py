@@ -80,7 +80,14 @@ class RunService:
             if target or source:
                 raise ValueError("ambiguous_benchmark_input")
             benchmark = self.benchmarks.get(request.benchmark_id)
-            mode = benchmark.resolve_mode(request.mode)
+            if request.method_ids is not None:
+                chosen = self.methods.select(request.method_ids, benchmark, "full")
+                types = {method.analysis_type for method in chosen}
+                mode = "full" if len(types) == 2 else types.pop()
+                if request.mode not in (None, "full", mode):
+                    raise ValueError("method_mode_mismatch")
+            else:
+                mode = benchmark.resolve_mode(request.mode)
             target = benchmark.target_url if mode != "sast" else None
             source = benchmark.local_source() if mode != "dast" else None
         else:

@@ -49,7 +49,6 @@ def test_catalog_has_reviewed_methods_and_target_applicability():
         ("juice-shop", "dast", ["sast:python-debug-enabled"], "method_not_applicable"),
         ("juice-shop", "dast", ["dast:dan-lab-jailbreak"], "method_not_applicable"),
         ("juice-shop", "dast", ["dast:missing"], "method_not_found"),
-        ("demo-full", "full", ["sast:python-debug-enabled"], "method_mode_mismatch"),
         ("juice-shop", "dast", ["dast:local-http"] * 2, "duplicate_method_id"),
     ],
 )
@@ -58,6 +57,18 @@ def test_invalid_selection_fails_before_run(tmp_path, benchmark, mode, ids, erro
     with pytest.raises(ValueError, match=error):
         service.resolve(RunRequest(benchmark_id=benchmark, mode=mode, method_ids=ids))
     assert not service.runs_dir.exists()
+
+
+def test_single_method_on_combined_target_uses_selected_analysis_type(tmp_path):
+    service = RunService(tmp_path / "runs")
+    _, mode, target, source = service.resolve(
+        RunRequest(
+            benchmark_id="demo-full",
+            mode="full",
+            method_ids=["sast:python-debug-enabled"],
+        )
+    )
+    assert mode == "sast" and target is None and source
 
 
 def test_full_selection_filters_both_scanners_and_persists_result(
@@ -105,7 +116,8 @@ def test_api_exposes_catalog_and_rejects_empty_selection(tmp_path):
     app = create_app(runs_dir=tmp_path / "runs")
     client = TestClient(app, base_url="http://127.0.0.1")
     page = client.get("/")
-    assert "Выберите цель и проверки" in page.text
+    assert 'id="demo-start"' in page.text
+    assert 'id="single-open"' in page.text
     assert 'id="method-progress"' in page.text
     methods = client.get("/api/methods?benchmark_id=juice-shop&mode=dast").json()
     assert any(m["availability"] == "available" for m in methods)
@@ -152,6 +164,7 @@ def test_fixed_lab_manager_starts_and_stops_only_its_own_service(monkeypatch):
         {"operation": "start", "benchmark_id": []}, sessions
     ) == {"status": "failed"}
     assert not commands
+
     started = lab_manager.handle_request(
         {"operation": "start", "benchmark_id": "ssrf-lab"}, sessions
     )
@@ -194,6 +207,22 @@ def test_fixed_lab_manager_starts_and_stops_only_its_own_service(monkeypatch):
         is None
     )
     assert "ssrf-lab" in running
+
+
+def test_compose_broker_includes_fixed_profiles_for_service_lookup(monkeypatch):
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "container-id", "")
+
+    monkeypatch.setattr(lab_manager.subprocess, "run", run)
+    assert lab_manager._running("nosqli-portable-api")
+    command = commands[0]
+    assert command[:2] == ["docker", "compose"]
+    assert command.count("--profile") == 3
+    assert "nosqli-mongo" in command and "nosqli-portable" in command
+    assert command[-3:] == ["ps", "-q", "nosqli-portable-api"]
 
 
 def test_web_job_ensures_and_releases_registered_lab(tmp_path):

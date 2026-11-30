@@ -120,6 +120,46 @@ CONTROLLED_SAST_RULES = {
     "javascript-nosqli-untrusted-pipeline",
 }
 
+# Reviewed source sets with scanner acceptance contracts outside config/expected/.
+CURATED_SCENARIOS: dict[str, frozenset[str]] = {
+    "nosqli-sast": frozenset({"sast:javascript-nosqli-tainted-where"}),
+    "nosqli-sast-matrix": frozenset(
+        {
+            "sast:javascript-nosqli-tainted-where",
+            "sast:javascript-nosqli-scalar-operator",
+            "sast:javascript-nosqli-untrusted-filter",
+            "sast:javascript-nosqli-untrusted-pipeline",
+        }
+    ),
+    "nosqli-dast": frozenset({"dast:juice-shop-nosqli-reviews"}),
+    "sast-sqli-variants": frozenset(
+        {
+            "sast:javascript-sql-tainted-query",
+            "sast:python-sql-tainted-execute",
+            "sast:php-sql-tainted-query",
+            "sast:javascript-knex-sqli-taint",
+            "sast:python-django-raw-sqli-taint",
+            "sast:php-prepare-sqli-taint",
+        }
+    ),
+    "sast-sqli-hardening": frozenset(
+        {
+            "sast:javascript-knex-sqli-taint",
+            "sast:python-django-raw-sqli-taint",
+            "sast:php-prepare-sqli-taint",
+        }
+    ),
+    "sast-lfi-variants": frozenset({"sast:php-local-file-inclusion"}),
+    "sast-rfi-variants": frozenset({"sast:php-remote-file-inclusion"}),
+    "file-exposure": frozenset(
+        {
+            "sast:python-request-file-read",
+            "sast:javascript-request-file-read",
+            "sast:php-request-file-read",
+        }
+    ),
+}
+
 
 class CheckMethod(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
@@ -134,6 +174,8 @@ class CheckMethod(BaseModel):
     required_stand: str | None = None
     requires_source: bool = False
     safe_controls: bool = False
+    positive_targets: tuple[str, ...] = ()
+    negative_control_targets: tuple[str, ...] = ()
     status: Literal["available"] = "available"
     scanner_ref: str
 
@@ -154,6 +196,19 @@ class CheckMethod(BaseModel):
             data["availability"] = "not_applicable"
         else:
             data["availability"] = "available"
+        data["scenario_status"] = (
+            "positive_and_control"
+            if benchmark
+            and benchmark.id in self.positive_targets
+            and benchmark.id in self.negative_control_targets
+            else "positive"
+            if benchmark and benchmark.id in self.positive_targets
+            else "control"
+            if benchmark and benchmark.id in self.negative_control_targets
+            else "compatible_only"
+            if benchmark and benchmark.id in self.supported_targets
+            else "not_applicable"
+        )
         return data
 
 
@@ -203,7 +258,6 @@ class MethodRegistry:
                     scanner_ref=rule_id,
                 )
             )
-        profile_benchmarks = {b.id for b in entries if b.nosqli_profiles}
         for path in sorted((config / "nuclei").glob("*.yaml")):
             template = yaml.safe_load(path.read_text(encoding="utf-8"))
             template_id = path.stem
@@ -213,9 +267,7 @@ class MethodRegistry:
             targets = tuple(
                 b.id
                 for b in entries
-                if b.target_url
-                and b.id not in profile_benchmarks
-                and (stand is None or b.id == stand)
+                if b.target_url and (stand is None or b.id == stand)
             )
             methods.append(
                 CheckMethod(
@@ -255,7 +307,66 @@ class MethodRegistry:
                     scanner_ref=profile_id,
                 )
             )
-        return cls(methods)
+        titles_by_benchmark = {}
+        for benchmark in entries:
+            if benchmark.expected_findings:
+                titles_by_benchmark[benchmark.id] = {
+                    (item["tool"], item["title"])
+                    for item in yaml.safe_load(
+                        (config / "expected" / benchmark.expected_findings).read_text(
+                            encoding="utf-8"
+                        )
+                    )
+                }
+        enriched = []
+        for method in methods:
+            scanner_title = method.scanner_ref
+            if method.tool == "nuclei":
+                scanner_title = yaml.safe_load(
+                    (config / "nuclei" / f"{method.scanner_ref}.yaml").read_text(
+                        encoding="utf-8"
+                    )
+                )["info"]["name"]
+            positives = tuple(
+                benchmark.id
+                for benchmark in entries
+                if benchmark.id in method.supported_targets
+                and (
+                    (method.tool, scanner_title)
+                    in titles_by_benchmark.get(benchmark.id, set())
+                    or method.id in CURATED_SCENARIOS.get(benchmark.id, frozenset())
+                    or method.tool == "nosqli"
+                    and not method.safe_controls
+                    and benchmark.id in method.supported_targets
+                )
+            )
+            controls = tuple(
+                benchmark.id
+                for benchmark in entries
+                if benchmark.id in method.supported_targets
+                and (
+                    method.tool == "nosqli"
+                    and method.safe_controls
+                    or benchmark.id == "nosqli-sast-matrix"
+                    and method.id in CURATED_SCENARIOS["nosqli-sast-matrix"]
+                    or method.tool == "semgrep"
+                    and method.safe_controls
+                    and benchmark.source_path
+                    and any(
+                        path.name.startswith(("benign", "safe"))
+                        for path in Path(benchmark.local_source()).rglob("*")
+                    )
+                )
+            )
+            enriched.append(
+                method.model_copy(
+                    update={
+                        "positive_targets": positives,
+                        "negative_control_targets": controls,
+                    }
+                )
+            )
+        return cls(enriched)
 
     def list(self) -> list[CheckMethod]:
         return list(self._methods.values())
@@ -281,8 +392,4 @@ class MethodRegistry:
                 and mode != method.analysis_type
             ):
                 raise ValueError("method_not_applicable")
-        types = {method.analysis_type for method in chosen}
-        required = {"sast", "dast"} if mode == "full" else {mode}
-        if types != required:
-            raise ValueError("method_mode_mismatch")
         return chosen

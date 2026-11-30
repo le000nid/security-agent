@@ -30,6 +30,11 @@ EXPECTED = {
     "nosqli-profile-inventory",
     "nosqli-profile-inventory-safe",
     "nosqli-sast-matrix",
+    "sast-sqli-variants",
+    "sast-sqli-hardening",
+    "sast-lfi-variants",
+    "sast-rfi-variants",
+    "file-exposure",
 }
 
 

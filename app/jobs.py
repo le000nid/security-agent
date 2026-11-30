@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.demo import DemoService
 from app.events import RunEvent
 from app.labs import LabManager
 from app.service import RunRequest, RunResult, RunService
@@ -27,6 +28,10 @@ class Job(BaseModel):
     events: list[RunEvent] = Field(default_factory=list)
     result: RunResult | None = None
     error: str | None = None
+    demo_progress: list[dict] = Field(default_factory=list)
+    demo_total: int = 0
+    demo_completed: int = 0
+    demo_target: str | None = None
 
 
 class JobManager:
@@ -75,6 +80,64 @@ class JobManager:
             if job_id not in self._jobs:
                 raise ValueError("job_not_found")
             return self._jobs[job_id].model_copy(deep=True)
+
+    def start_demo(self, *, llm_enabled: bool = False) -> Job:
+        plan = DemoService(self.service, self.labs).plan()
+        with self._lock:
+            if self._active is not None:
+                raise ValueError("scan_already_running")
+            job = Job(
+                job_id=uuid4().hex,
+                selected_methods=sorted({m for step in plan for m in step.method_ids}),
+                demo_total=len(plan),
+            )
+            self._active = job.job_id
+            self._jobs[job.job_id] = job
+            while len(self._jobs) > 50:
+                self._jobs.popitem(last=False)
+            snapshot = job.model_copy(deep=True)
+        try:
+            Thread(
+                target=self._execute_demo, args=(job.job_id, llm_enabled), daemon=True
+            ).start()
+        except RuntimeError:
+            with self._lock:
+                job.status, job.error, self._active = (
+                    "failed",
+                    "worker_unavailable",
+                    None,
+                )
+            raise ValueError("worker_unavailable") from None
+        return snapshot
+
+    def _execute_demo(self, job_id: str, llm_enabled: bool) -> None:
+        def progress(update: dict) -> None:
+            with self._lock:
+                job = self._jobs[job_id]
+                job.demo_target = update["target"]
+                if update["event"] == "completed":
+                    job.demo_completed = update["index"]
+                job.demo_progress.append(update)
+                job.demo_progress = job.demo_progress[-50:]
+
+        with self._lock:
+            self._jobs[job_id].status = "running"
+            self._jobs[job_id].started_at = time.time()
+        result = None
+        try:
+            result = DemoService(self.service, self.labs).run(
+                llm_enabled=llm_enabled, progress=progress
+            )
+        except Exception:
+            pass
+        with self._lock:
+            job = self._jobs[job_id]
+            job.result = result
+            job.run_id = result.run_id if result else None
+            job.status = result.status if result else "failed"
+            job.error = None if result else "demo_run_failed"
+            job.duration_ms = max(0, int((time.time() - job.started_at) * 1000))
+            self._active = None
 
     def _execute(self, job_id: str, request: RunRequest) -> None:
         def observe(event: RunEvent):

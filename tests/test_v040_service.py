@@ -69,6 +69,11 @@ def test_builtin_registry():
         "ssrf-lab",
         "spoofing-sast",
         "security-key-lab",
+        "sast-sqli-variants",
+        "sast-sqli-hardening",
+        "sast-lfi-variants",
+        "sast-rfi-variants",
+        "file-exposure",
     }
     assert registry.trusted_hosts() == {
         "juice-shop",

@@ -255,3 +255,38 @@
   - source-only
   - nosqli
   - regression
+- id: sast-sqli-variants
+  name: SQLi source regression
+  description: Existing Python, JavaScript, TypeScript and PHP SQLi examples with safe controls.
+  description_ru: Учебные варианты SQLi и безопасные контрольные примеры.
+  capabilities: [sast]
+  source_path: /targets/sast-sqli-variants
+  tags: [educational, source-only, regression]
+- id: sast-sqli-hardening
+  name: SQLi framework regression
+  description: Existing Django, Knex and PHP prepared-query examples with safe controls.
+  description_ru: Учебные примеры Django, Knex и PHP с безопасными контролями.
+  capabilities: [sast]
+  source_path: /targets/sast-sqli-hardening
+  tags: [educational, source-only, regression]
+- id: sast-lfi-variants
+  name: LFI source regression
+  description: Existing PHP local file inclusion examples with safe controls.
+  description_ru: Учебные варианты LFI и безопасные контрольные примеры.
+  capabilities: [sast]
+  source_path: /targets/sast-lfi-variants
+  tags: [educational, source-only, regression]
+- id: sast-rfi-variants
+  name: RFI source regression
+  description: Existing PHP remote file inclusion examples with safe controls.
+  description_ru: Учебные варианты RFI и безопасные контрольные примеры.
+  capabilities: [sast]
+  source_path: /targets/sast-rfi-variants
+  tags: [educational, source-only, regression]
+- id: file-exposure
+  name: File read source regression
+  description: Synthetic Python, JavaScript and PHP request-to-file-read examples with safe controls.
+  description_ru: Синтетические примеры чтения файла по пути из запроса и безопасные контроли.
+  capabilities: [sast]
+  source_path: /targets/file-exposure
+  tags: [educational, source-only, regression]

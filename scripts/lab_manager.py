@@ -39,11 +39,19 @@ SERVICES = {
     "security-key-lab": ("security-key-lab", ("lab",), ()),
 }
 ROOT = Path(__file__).resolve().parent.parent
+PROFILE_FLAGS = (
+    "--profile",
+    "lab",
+    "--profile",
+    "nosqli-mongo",
+    "--profile",
+    "nosqli-portable",
+)
 
 
 def _docker(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["docker", "compose", *args],
+        ["docker", "compose", *PROFILE_FLAGS, *args],
         cwd=ROOT,
         capture_output=True,
         text=True,

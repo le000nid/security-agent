@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from app import __version__
 from app.benchmarks import BenchmarkId, Mode
 from app.chat import ChatController, ChatLLM, ChatRequest, ScanConfirmation
+from app.demo import DemoService
 from app.jobs import JobManager
 from app.methods import MethodId
 from app.repository import RunRepository
@@ -31,6 +32,11 @@ class ScanRequest(BaseModel):
     report_tone: Literal["professional", "concise", "funny"] = "professional"
     report_language: Literal["ru", "en"] = "ru"
     method_ids: list[MethodId] | None = None
+
+
+class DemoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    llm_enabled: bool = False
 
 
 ERRORS = {
@@ -54,6 +60,7 @@ ERRORS = {
     "methods_require_benchmark",
     "duplicate_method_id",
     "worker_unavailable",
+    "demo_run_failed",
     "unsupported_intent",
     "chat_response_truncated",
     "chat_json_invalid",
@@ -175,6 +182,28 @@ def create_app(
         return [
             method.ui_metadata(benchmark, mode) for method in service.methods.list()
         ]
+
+    @app.get("/api/demo/plan")
+    def demo_plan():
+        plan = DemoService(service).plan()
+        return {
+            "methods_registered": len(service.methods.list()),
+            "methods_planned": len({m for step in plan for m in step.method_ids}),
+            "targets": [
+                {
+                    "benchmark_id": step.benchmark.id,
+                    "name": step.benchmark.name,
+                    "method_ids": step.method_ids,
+                    "positive_ids": sorted(step.positive_ids),
+                    "control_ids": sorted(step.control_ids),
+                }
+                for step in plan
+            ],
+        }
+
+    @app.post("/api/demo", status_code=202)
+    def start_demo(request: DemoRequest):
+        return jobs.start_demo(llm_enabled=request.llm_enabled).model_dump(mode="json")
 
     @app.get("/api/runs")
     def runs():

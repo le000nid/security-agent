@@ -99,7 +99,14 @@ class RunRepository:
                 continue
             if len(result) >= 500:
                 break
-        return result
+        children = {
+            child.get("run_id")
+            for entry in result
+            if entry.get("run_type") == "demo"
+            for child in entry.get("children", [])
+            if isinstance(child, dict)
+        }
+        return [entry for entry in result if entry["run_id"] not in children]
 
     def latest(self) -> str:
         entries = self.list()

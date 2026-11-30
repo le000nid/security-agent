@@ -1,6 +1,6 @@
 # Реестр учебных benchmark
 
-В UI записи сгруппированы как основные приложения, дополнительные HTTP-лаборатории, наборы исходников SAST и внутренние regression/control сценарии. Технические сценарии скрыты в обычном выборе цели, но остаются доступны в расширенном режиме и через CLI/API. Начальная цель — OWASP Juice Shop. Docker Compose поднимает дополнительные лаборатории по требованию через profiles; подробности и выбор методов описаны в [каталоге проверок](CHECKS.md).
+В UI главная страница предлагает полную демонстрацию на зарегистрированных целях или проверку одного приложения. Технические source regression и control сценарии скрыты в обычном выборе цели, но участвуют в общей демонстрации и доступны в расширенном режиме и через CLI/API. Для одиночной проверки начальная цель — OWASP Juice Shop. Docker Compose поднимает дополнительные лаборатории по требованию через profiles; подробности и выбор методов описаны в [каталоге проверок](CHECKS.md).
 
 `config/benchmarks.yaml` — единственный источник разрешённых benchmark. Запись
 проверяется Pydantic до запуска scanner. Chat и LLM не могут добавлять benchmark,
@@ -21,6 +21,13 @@ URL, путь или Docker service.
 | `ssrf-lab` | FULL | 2 | локальная SSRF-симуляция |
 | `spoofing-sast` | SAST | 2 | только статические ARP/DNS-паттерны |
 | `security-key-lab` | FULL | 2 | только synthetic training key |
+| `sast-secrets` | SAST | 4 | синтетические секреты и PEM-кандидат с безопасными парами |
+| `nosqli-profile-catalog`, `nosqli-profile-catalog-safe` | DAST | — | положительный сценарий и отрицательный контроль первого MongoDB API |
+| `nosqli-profile-inventory`, `nosqli-profile-inventory-safe` | DAST | — | положительные и безопасные пары второго MongoDB API |
+| `nosqli-sast-matrix` | SAST | — | JS/TS корпус с отдельным acceptance contract |
+| `sast-sqli-variants`, `sast-sqli-hardening` | SAST | — | существующие SQLi regression-наборы |
+| `sast-lfi-variants`, `sast-rfi-variants` | SAST | — | существующие PHP regression-наборы |
+| `file-exposure` | SAST | — | синтетические Python/JS/PHP file-read пары |
 
 Baseline считает ожидаемые типы находок. Некоторые acceptance-тесты дополнительно
 проверяют число экземпляров и differential evidence.

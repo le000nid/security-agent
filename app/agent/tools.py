@@ -137,20 +137,25 @@ class ToolRegistry:
         )
 
     def _dast(self, state: AgentState) -> ToolResult:
+        selected = tuple(
+            method.removeprefix("dast:")
+            for method in state.selected_methods
+            if method.startswith("dast:")
+        )
+        findings = []
+        method_results = []
+        warnings = []
+        completed = 0
+        failed = 0
         if state.nosqli_profiles:
-            raw = self.paths.logs / "raw_nosqli.json"
-            result = scan_profiles(state.target_url, state.nosqli_profiles, raw)
-            return ToolResult(
-                tool=Action.RUN_DAST,
-                success=True,
-                status=Status.COMPLETED_WITH_FAILURES
-                if result.warnings
-                else Status.COMPLETED,
-                findings=result.findings,
-                findings_added=len(result.findings),
-                warnings=result.warnings,
-                raw_output_ref=raw.as_posix(),
-                method_results=[
+            raw_nosqli = self.paths.logs / "raw_nosqli.json"
+            try:
+                result = scan_profiles(
+                    state.target_url, state.nosqli_profiles, raw_nosqli
+                )
+                findings.extend(result.findings)
+                warnings.extend(result.warnings)
+                method_results.extend(
                     {
                         "id": f"nosqli:{entry['profile']}",
                         "status": "completed_with_warnings"
@@ -159,52 +164,76 @@ class ToolRegistry:
                         "findings_count": int(entry["status"] == "confirmed"),
                     }
                     for entry in result.outcomes
-                ],
-            )
-        raw = self.paths.logs / "raw_nuclei.jsonl"
-        selected = tuple(
-            method.removeprefix("dast:")
-            for method in state.selected_methods
-            if method.startswith("dast:")
-        )
-        if selected:
-            run_nuclei(state.target_url, raw, template_ids=selected)
-        else:
-            run_nuclei(state.target_url, raw)
-        findings = parse_nuclei_jsonl(raw)
-        counts = {template: 0 for template in selected}
-        if selected:
-            template_ids = {
-                json_id: template
-                for template in selected
-                for json_id in [
-                    yaml.safe_load(
-                        (config_directory() / "nuclei" / f"{template}.yaml").read_text(
-                            encoding="utf-8"
-                        )
-                    )["id"]
-                ]
-            }
-            for line in raw.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    template = template_ids.get(json.loads(line).get("template-id"))
-                    if template:
-                        counts[template] += 1
+                )
+                completed += 1
+            except Exception:
+                failed += 1
+                warnings.append("nosqli_scan_failed")
+                method_results.extend(
+                    {"id": f"nosqli:{profile}", "status": "failed", "findings_count": 0}
+                    for profile in state.nosqli_profiles
+                )
+        if selected or not state.selected_methods and not state.nosqli_profiles:
+            raw_nuclei = self.paths.logs / "raw_nuclei.jsonl"
+            try:
+                if selected:
+                    run_nuclei(state.target_url, raw_nuclei, template_ids=selected)
+                else:
+                    run_nuclei(state.target_url, raw_nuclei)
+                nuclei_findings = parse_nuclei_jsonl(raw_nuclei)
+                findings.extend(nuclei_findings)
+                counts = {template: 0 for template in selected}
+                if selected:
+                    template_ids = {
+                        yaml.safe_load(
+                            (
+                                config_directory() / "nuclei" / f"{template}.yaml"
+                            ).read_text(encoding="utf-8")
+                        )["id"]: template
+                        for template in selected
+                    }
+                    for line in raw_nuclei.read_text(encoding="utf-8").splitlines():
+                        if line.strip():
+                            template = template_ids.get(
+                                json.loads(line).get("template-id")
+                            )
+                            if template:
+                                counts[template] += 1
+                method_results.extend(
+                    {
+                        "id": f"dast:{template}",
+                        "status": "completed",
+                        "findings_count": count,
+                    }
+                    for template, count in counts.items()
+                )
+                completed += 1
+            except Exception:
+                failed += 1
+                warnings.append("nuclei_scan_failed")
+                method_results.extend(
+                    {"id": f"dast:{template}", "status": "failed", "findings_count": 0}
+                    for template in selected
+                )
         return ToolResult(
             tool=Action.RUN_DAST,
-            success=True,
-            status=Status.COMPLETED,
+            success=bool(completed),
+            status=Status.FAILED
+            if not completed
+            else Status.COMPLETED_WITH_FAILURES
+            if failed or warnings
+            else Status.COMPLETED,
             findings=findings,
             findings_added=len(findings),
-            raw_output_ref=raw.as_posix(),
-            method_results=[
-                {
-                    "id": f"dast:{template}",
-                    "status": "completed",
-                    "findings_count": count,
-                }
-                for template, count in counts.items()
-            ],
+            raw_output_ref=(
+                (self.paths.logs / "raw_nuclei.jsonl").as_posix()
+                if selected and not state.nosqli_profiles
+                else (self.paths.logs / "raw_nosqli.json").as_posix()
+                if state.nosqli_profiles and not selected
+                else None
+            ),
+            warnings=warnings,
+            method_results=method_results,
         )
 
     def _enrich(self, state: AgentState) -> ToolResult:
@@ -261,10 +290,11 @@ def apply_result(state: AgentState, result: ToolResult) -> None:
     state.method_results.extend(result.method_results)
     if not result.success and result.tool in (Action.RUN_SAST, Action.RUN_DAST):
         prefix = "sast:" if result.tool == Action.RUN_SAST else ("nosqli:", "dast:")
+        completed_ids = {item["id"] for item in state.method_results}
         state.method_results.extend(
             {"id": method, "status": "failed", "findings_count": 0}
             for method in state.selected_methods
-            if method.startswith(prefix)
+            if method.startswith(prefix) and method not in completed_ids
         )
     if result.enrichment is not None:
         state.enrichment = result.enrichment
