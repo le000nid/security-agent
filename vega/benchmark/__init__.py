@@ -1,0 +1,1 @@
+"""Standalone VEGA benchmark checks."""
