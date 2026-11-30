@@ -58,7 +58,20 @@ def run(argv: list[str] | None = None) -> int:
     task.add_argument("--task", choices=tuple(TASK_BUILDERS))
     task.add_argument("--all", action="store_true")
     task.add_argument("--output", type=Path)
+    audit = sub.add_parser("audit", help="Run the offline CTF boundary audit")
+    audit.add_argument(
+        "--reports-dir", type=Path, default=Path("reports/ctf-boundary-audit")
+    )
+    audit.add_argument("--fail-on-observations", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.command == "audit":
+        from vega.common.boundary_audit import main as audit_main
+
+        arguments = ["--reports-dir", str(args.reports_dir)]
+        if args.fail_on_observations:
+            arguments.append("--fail-on-observations")
+        return audit_main(arguments)
 
     if args.command == "arsenal":
         if args.mode == "docs":

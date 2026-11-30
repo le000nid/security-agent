@@ -40,6 +40,7 @@ python -m vega.cli build --all
 python -m vega.cli build --task P2Z3 --output vega/dist/my-p2z3.zip
 python -m vega.build_ctf
 python -m vega.cli ctf --list-profiles
+python -m vega.cli audit
 python -m pytest -c vega/pytest.ini -q
 python -m ruff check vega
 python -m ruff format --check vega
