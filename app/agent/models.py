@@ -93,6 +93,7 @@ class ToolResult(BaseModel):
     rationales: dict[str, str] = Field(default_factory=dict)
     enrichment: EnrichmentStats | None = None
     ai_brief: AIBrief | None = None
+    method_results: list[dict] = Field(default_factory=list)
 
 
 class AgentState(BaseModel):
@@ -102,6 +103,8 @@ class AgentState(BaseModel):
     benchmark_id: str | None = None
     benchmark_name: str | None = None
     nosqli_profiles: list[str] = Field(default_factory=list)
+    selected_methods: list[str] = Field(default_factory=list)
+    method_results: list[dict] = Field(default_factory=list)
     benchmark_expected: str | None = None
     same_application: bool = False
     llm_enabled: bool = False

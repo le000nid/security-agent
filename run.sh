@@ -8,7 +8,9 @@ if [ "$#" -gt 0 ]; then shift; fi
 case "$command" in agent|scan|deterministic|doctor|latest|ui|benchmarks) ;; *) fail 'Use agent, scan, deterministic, doctor, latest, ui, or benchmarks.' ;; esac
 if [ "$command" = ui ]; then
   ensure_image
-  start_all_benchmark_labs
+  start_benchmark_lab juice-shop
+  command -v python3 >/dev/null 2>&1 || fail 'Python 3 is required for on-demand UI labs.'
+  nohup python3 -m scripts.lab_manager "$PROJECT_ROOT/runs/.lab-control" >/dev/null 2>&1 &
   # Reapply changed .env values without touching bind-mounted runs/logs/reports.
   docker compose --profile ui up -d --no-deps --force-recreate --wait --wait-timeout 180 ui
   printf 'AI Security Agent UI: http://127.0.0.1:8080\n'

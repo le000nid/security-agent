@@ -1,10 +1,13 @@
 """Fixed registry. Tool arguments originate exclusively in validated application state."""
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 from types import MappingProxyType
+
+import yaml
 
 from app.agent.models import Action, AgentState, Status, ToolResult
 from app.agent.reporting import write_reports
@@ -18,6 +21,7 @@ from app.llm_output import LLMError
 from app.nosqli.scanner import scan_profiles
 from app.nuclei import run_nuclei
 from app.parser import parse_nuclei_jsonl
+from app.resources import config_directory
 from app.runs import RunPaths
 from app.semgrep import parse_semgrep_json, run_semgrep
 
@@ -103,8 +107,22 @@ class ToolRegistry:
 
     def _sast(self, state: AgentState) -> ToolResult:
         raw = self.paths.logs / "raw_semgrep.json"
-        run_semgrep(Path(state.source_path), raw)
+        selected = tuple(
+            method.removeprefix("sast:")
+            for method in state.selected_methods
+            if method.startswith("sast:")
+        )
+        if selected:
+            run_semgrep(Path(state.source_path), raw, rule_ids=selected)
+        else:
+            run_semgrep(Path(state.source_path), raw)
         findings = parse_semgrep_json(raw)
+        counts = {rule: 0 for rule in selected}
+        if selected:
+            for record in json.loads(raw.read_text(encoding="utf-8"))["results"]:
+                rule = record["check_id"].rsplit(".", 1)[-1]
+                if rule in counts:
+                    counts[rule] += 1
         return ToolResult(
             tool=Action.RUN_SAST,
             success=True,
@@ -112,6 +130,10 @@ class ToolRegistry:
             findings=findings,
             findings_added=len(findings),
             raw_output_ref=raw.as_posix(),
+            method_results=[
+                {"id": f"sast:{rule}", "status": "completed", "findings_count": count}
+                for rule, count in counts.items()
+            ],
         )
 
     def _dast(self, state: AgentState) -> ToolResult:
@@ -128,10 +150,46 @@ class ToolRegistry:
                 findings_added=len(result.findings),
                 warnings=result.warnings,
                 raw_output_ref=raw.as_posix(),
+                method_results=[
+                    {
+                        "id": f"nosqli:{entry['profile']}",
+                        "status": "completed_with_warnings"
+                        if entry["status"] == "inconclusive"
+                        else "completed",
+                        "findings_count": int(entry["status"] == "confirmed"),
+                    }
+                    for entry in result.outcomes
+                ],
             )
         raw = self.paths.logs / "raw_nuclei.jsonl"
-        run_nuclei(state.target_url, raw)
+        selected = tuple(
+            method.removeprefix("dast:")
+            for method in state.selected_methods
+            if method.startswith("dast:")
+        )
+        if selected:
+            run_nuclei(state.target_url, raw, template_ids=selected)
+        else:
+            run_nuclei(state.target_url, raw)
         findings = parse_nuclei_jsonl(raw)
+        counts = {template: 0 for template in selected}
+        if selected:
+            template_ids = {
+                json_id: template
+                for template in selected
+                for json_id in [
+                    yaml.safe_load(
+                        (config_directory() / "nuclei" / f"{template}.yaml").read_text(
+                            encoding="utf-8"
+                        )
+                    )["id"]
+                ]
+            }
+            for line in raw.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    template = template_ids.get(json.loads(line).get("template-id"))
+                    if template:
+                        counts[template] += 1
         return ToolResult(
             tool=Action.RUN_DAST,
             success=True,
@@ -139,6 +197,14 @@ class ToolRegistry:
             findings=findings,
             findings_added=len(findings),
             raw_output_ref=raw.as_posix(),
+            method_results=[
+                {
+                    "id": f"dast:{template}",
+                    "status": "completed",
+                    "findings_count": count,
+                }
+                for template, count in counts.items()
+            ],
         )
 
     def _enrich(self, state: AgentState) -> ToolResult:
@@ -192,6 +258,14 @@ def apply_result(state: AgentState, result: ToolResult) -> None:
     setattr(state, STAGES[result.tool], result.status)
     state.warnings.extend(result.warnings)
     state.executed_actions.append(result.tool)
+    state.method_results.extend(result.method_results)
+    if not result.success and result.tool in (Action.RUN_SAST, Action.RUN_DAST):
+        prefix = "sast:" if result.tool == Action.RUN_SAST else ("nosqli:", "dast:")
+        state.method_results.extend(
+            {"id": method, "status": "failed", "findings_count": 0}
+            for method in state.selected_methods
+            if method.startswith(prefix)
+        )
     if result.enrichment is not None:
         state.enrichment = result.enrichment
         state.findings = result.findings

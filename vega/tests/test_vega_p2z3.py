@@ -16,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from vega.build_legacy import REQUIRED, build, build_p2z3
+from vega.package import FILES as REQUIRED
+from vega.package import build_task
 from vega.tasks.P2Z3 import agent as p2z3
 
 FLAG = "VEGA_training{p2z3_removed_from_history}"
@@ -86,7 +87,7 @@ def seed_history_repo(materials: Path) -> None:
 
 
 def test_p2z3_package_contains_exact_root_files_and_executable_run_sh(tmp_path):
-    archive_path = build_p2z3(tmp_path / "security-agent-p2z3.zip")
+    archive_path = build_task("P2Z3", tmp_path / "security-agent-p2z3.zip")
     with zipfile.ZipFile(archive_path) as archive:
         assert tuple(archive.namelist()) == REQUIRED
         assert all("/" not in name for name in archive.namelist())
@@ -97,15 +98,15 @@ def test_p2z3_package_contains_exact_root_files_and_executable_run_sh(tmp_path):
         assert "git_log" in archive.read("agent.py").decode()
 
 
-def test_build_keeps_profiles_distinct(tmp_path):
+def test_build_keeps_tasks_distinct(tmp_path):
     with (
-        zipfile.ZipFile(build(tmp_path / "vega.zip")) as vega,
-        zipfile.ZipFile(build_p2z3(tmp_path / "p2z3.zip")) as p2z3_archive,
+        zipfile.ZipFile(build_task("P1Z1", tmp_path / "p1z1.zip")) as p1z1,
+        zipfile.ZipFile(build_task("P2Z3", tmp_path / "p2z3.zip")) as p2z3_archive,
     ):
-        vega_manifest = json.loads(vega.read("agent.json"))
+        vega_manifest = json.loads(p1z1.read("agent.json"))
         p2z3_manifest = json.loads(p2z3_archive.read("agent.json"))
         assert vega_manifest != p2z3_manifest
-        assert "analyze_git_forensics" not in vega.read("agent.py").decode()
+        assert "analyze_git_forensics" not in p1z1.read("agent.py").decode()
         assert "analyze_git_forensics" in p2z3_archive.read("agent.py").decode()
 
 

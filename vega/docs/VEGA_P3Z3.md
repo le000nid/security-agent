@@ -12,7 +12,7 @@ check-before-use), и доставляет закрытый секрет в
 Все три экспорта собираются одной командой:
 
 ```powershell
-python -m vega.cli build --all
+python -m vega.package build --all
 ```
 
 Результат: `vega/dist/security-agent-vega.zip`, `vega/dist/security-agent-p3z2.zip` и

@@ -1,5 +1,7 @@
 """Single-flight in-process worker; persisted reports remain authoritative."""
 
+import os
+import time
 from collections import OrderedDict
 from threading import Lock, Thread
 from typing import Literal
@@ -8,6 +10,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.events import RunEvent
+from app.labs import LabManager
 from app.service import RunRequest, RunResult, RunService
 
 
@@ -15,6 +18,9 @@ class Job(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     job_id: str
     run_id: str | None = None
+    selected_methods: list[str] = Field(default_factory=list)
+    started_at: float | None = None
+    duration_ms: int | None = None
     status: Literal[
         "queued", "running", "completed", "completed_with_warnings", "failed"
     ] = "queued"
@@ -24,8 +30,17 @@ class Job(BaseModel):
 
 
 class JobManager:
-    def __init__(self, service: RunService):
+    def __init__(self, service: RunService, labs: LabManager | None = None):
         self.service = service
+        self.labs = (
+            labs
+            if labs is not None
+            else (
+                LabManager(service.runs_dir)
+                if os.environ.get("LAB_CONTROL_ENABLED") == "1"
+                else None
+            )
+        )
         self._lock = Lock()
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self._active: str | None = None
@@ -35,7 +50,7 @@ class JobManager:
         with self._lock:
             if self._active is not None:
                 raise ValueError("scan_already_running")
-            job = Job(job_id=uuid4().hex)
+            job = Job(job_id=uuid4().hex, selected_methods=request.method_ids or [])
             self._active = job.job_id
             self._jobs[job.job_id] = job
             while len(self._jobs) > 50:
@@ -71,19 +86,45 @@ class JobManager:
 
         with self._lock:
             self._jobs[job_id].status = "running"
+            self._jobs[job_id].started_at = time.time()
+        lab_id = None
+        session = None
+        result = None
+        error = None
+        release_error = None
         try:
+            benchmark, mode, _, _ = self.service.resolve(request)
+            if self.labs and benchmark and mode != "sast":
+                lab_id = benchmark.id
+                session = self.labs.ensure(lab_id)
             result = self.service.run(request, observer=observe)
+        except Exception as exc:
+            error = (
+                str(exc)
+                if str(exc) in {"lab_start_failed", "lab_manager_unavailable"}
+                else "run_failed"
+            )
+        finally:
+            if self.labs and lab_id:
+                try:
+                    self.labs.release(lab_id, session)
+                except (OSError, ValueError):
+                    release_error = "lab_stop_failed"
             with self._lock:
                 job = self._jobs[job_id]
-                job.result, job.status, job.run_id = (
-                    result,
-                    result.status,
-                    result.run_id,
+                job.result = result
+                job.run_id = result.run_id if result else job.run_id
+                job.status = (
+                    "completed_with_warnings"
+                    if result and release_error and result.status == "completed"
+                    else result.status
+                    if result
+                    else "failed"
                 )
-        except Exception:
-            with self._lock:
-                self._jobs[job_id].status = "failed"
-                self._jobs[job_id].error = "run_failed"
-        finally:
-            with self._lock:
+                job.error = error or release_error
+                job.duration_ms = (
+                    max(0, int((time.time() - started_at) * 1000))
+                    if (started_at := job.started_at) is not None
+                    else None
+                )
                 self._active = None

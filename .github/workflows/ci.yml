@@ -22,6 +22,7 @@ jobs:
       - run: python -m ruff check .
       - run: python -m ruff format --check .
       - run: python -m pytest -q
+      - run: python -m pytest -c vega/pytest.ini -q
   docker:
     runs-on: ubuntu-latest
     steps:

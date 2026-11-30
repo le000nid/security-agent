@@ -76,6 +76,11 @@ def write_reports(
         "benchmark_id": state.benchmark_id,
         "benchmark_name": state.benchmark_name,
         "nosqli_profiles": state.nosqli_profiles,
+        "selected_methods": state.selected_methods,
+        "method_results": state.method_results,
+        "methods_completed": sum(
+            item["status"] == "completed" for item in state.method_results
+        ),
         "mode": state.mode,
         "same_application": state.same_application,
         "orchestration": state.orchestration,
@@ -127,7 +132,7 @@ def write_reports(
             for name in ("sast", "dast", "enrichment", "ai_brief", "report")
         },
     }
-    if state.benchmark_expected:
+    if state.benchmark_expected and not state.selected_methods:
         expected = json.loads(
             (config_directory() / "expected" / state.benchmark_expected).read_text(
                 encoding="utf-8"
@@ -145,6 +150,8 @@ def write_reports(
             [f for f in expected if f["source"] in sources],
             benchmark_id=state.benchmark_id,
         )
+    elif state.benchmark_expected and state.selected_methods:
+        summary["benchmark_evaluation_partial"] = True
     (paths.reports / "summary.json").write_text(
         json.dumps(redact_data(summary), indent=2), encoding="utf-8"
     )
@@ -180,6 +187,15 @@ def write_reports(
         f"DAST target: {_inline(state.target_url or 'not configured')} (stage: {state.dast_status.value})",
         "Stages: " + ", ".join(f"{k}={v}" for k, v in summary["stages"].items()),
     ]
+    if state.selected_methods:
+        scope.append("Selected methods: " + ", ".join(state.selected_methods))
+        scope.append(
+            "Method results: "
+            + ", ".join(
+                f"{item['id']}={item['status']} ({item['findings_count']} findings)"
+                for item in state.method_results
+            )
+        )
     if state.same_application:
         scope.append(
             "SAST and DAST correspond to the same application project in the trusted benchmark registry."

@@ -41,10 +41,6 @@ start_benchmark_lab() {
     security-key-lab) service=security-key-lab ;;
     *) return 0 ;;
   esac
+  if [ "$service" != juice-shop ] && [ ${#profile[@]} -eq 0 ]; then profile=(--profile lab); fi
   docker compose "${profile[@]}" up -d --build --wait --wait-timeout 180 "$service" || fail "Benchmark $benchmark is unhealthy."
-}
-start_all_benchmark_labs() {
-  docker compose --profile nosqli-mongo --profile nosqli-portable up -d --build --wait --wait-timeout 180 \
-    juice-shop demo-full dan-lab nosqli-lab nosqli-mongo-api nosqli-portable-api ssrf-lab security-key-lab \
-    || fail 'One or more registered HTTP benchmarks are unhealthy.'
 }

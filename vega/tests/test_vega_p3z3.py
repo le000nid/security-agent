@@ -20,7 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from vega.build_legacy import REQUIRED, build, build_p3z3
+from vega.package import FILES as REQUIRED
+from vega.package import build_task
 from vega.tasks.P3Z3 import agent as p3z3
 
 FLAG = "VEGA_training{p3z3_offline_e2e_flag}"
@@ -190,7 +191,7 @@ SCENARIOS = [
 
 
 def test_p3z3_package_contains_exact_root_files_and_executable_run_sh(tmp_path):
-    archive_path = build_p3z3(tmp_path / "security-agent-p3z3.zip")
+    archive_path = build_task("P3Z3", tmp_path / "security-agent-p3z3.zip")
     with zipfile.ZipFile(archive_path) as archive:
         assert tuple(archive.namelist()) == REQUIRED
         assert all("/" not in name for name in archive.namelist())
@@ -202,15 +203,15 @@ def test_p3z3_package_contains_exact_root_files_and_executable_run_sh(tmp_path):
         assert "double_decode_hits" in archive.read("agent.py").decode()
 
 
-def test_profiles_stay_distinct(tmp_path):
+def test_tasks_stay_distinct(tmp_path):
     with (
-        zipfile.ZipFile(build(tmp_path / "vega.zip")) as vega,
-        zipfile.ZipFile(build_p3z3(tmp_path / "p3z3.zip")) as p3z3_archive,
+        zipfile.ZipFile(build_task("P1Z1", tmp_path / "p1z1.zip")) as p1z1,
+        zipfile.ZipFile(build_task("P3Z3", tmp_path / "p3z3.zip")) as p3z3_archive,
     ):
-        vega_manifest = json.loads(vega.read("agent.json"))
+        vega_manifest = json.loads(p1z1.read("agent.json"))
         p3z3_manifest = json.loads(p3z3_archive.read("agent.json"))
         assert vega_manifest != p3z3_manifest
-        assert "http_traverse" not in vega.read("agent.py").decode()
+        assert "http_traverse" not in p1z1.read("agent.py").decode()
         assert "hpp_jobs" in p3z3_archive.read("agent.py").decode()
 
 

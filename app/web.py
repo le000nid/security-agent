@@ -16,6 +16,7 @@ from app import __version__
 from app.benchmarks import BenchmarkId, Mode
 from app.chat import ChatController, ChatLLM, ChatRequest, ScanConfirmation
 from app.jobs import JobManager
+from app.methods import MethodId
 from app.repository import RunRepository
 from app.service import RunRequest, RunService
 
@@ -29,6 +30,7 @@ class ScanRequest(BaseModel):
     include_evidence_in_llm: bool = False
     report_tone: Literal["professional", "concise", "funny"] = "professional"
     report_language: Literal["ru", "en"] = "ru"
+    method_ids: list[MethodId] | None = None
 
 
 ERRORS = {
@@ -45,6 +47,12 @@ ERRORS = {
     "job_not_found",
     "finding_not_found",
     "benchmark_required",
+    "methods_required",
+    "method_not_found",
+    "method_not_applicable",
+    "method_mode_mismatch",
+    "methods_require_benchmark",
+    "duplicate_method_id",
     "worker_unavailable",
     "unsupported_intent",
     "chat_response_truncated",
@@ -160,6 +168,13 @@ def create_app(
     @app.get("/api/benchmarks")
     def benchmarks():
         return [b.ui_metadata() for b in service.benchmarks.list()]
+
+    @app.get("/api/methods")
+    def methods(benchmark_id: BenchmarkId | None = None, mode: Mode | None = None):
+        benchmark = service.benchmarks.get(benchmark_id) if benchmark_id else None
+        return [
+            method.ui_metadata(benchmark, mode) for method in service.methods.list()
+        ]
 
     @app.get("/api/runs")
     def runs():

@@ -25,6 +25,7 @@ def run(argv: list[str]) -> int:
         command.add_argument("--benchmark")
         command.add_argument("--target-url")
         command.add_argument("--source-path")
+        command.add_argument("--method", dest="method_ids", action="append")
         command.add_argument("--no-llm", action="store_true")
         command.add_argument("--include-evidence-in-llm", action="store_true")
         command.add_argument("--runs-dir", type=Path, default=Path("runs"))
@@ -95,6 +96,7 @@ def run(argv: list[str]) -> int:
             orchestration="agent" if args.command == "agent" else "scan",
             target_url=args.target_url,
             source_path=args.source_path,
+            method_ids=args.method_ids,
             llm_enabled=not args.no_llm,
             include_evidence_in_llm=args.include_evidence_in_llm,
         )

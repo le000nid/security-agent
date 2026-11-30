@@ -24,7 +24,8 @@ from pathlib import Path
 
 import pytest
 
-from vega.build_legacy import REQUIRED, build_p4z4
+from vega.package import FILES as REQUIRED
+from vega.package import build_task
 from vega.tasks.P4Z4 import agent as p4z4
 
 FLAG = "VEGA_training{p4z4_offline_flag}"
@@ -329,7 +330,7 @@ def read_flag(p4z):
 
 
 def test_p4z4_package_contains_exact_root_files_and_manifest(tmp_path):
-    archive_path = build_p4z4(tmp_path / "security-agent-p4z4.zip")
+    archive_path = build_task("P4Z4", tmp_path / "security-agent-p4z4.zip")
     with zipfile.ZipFile(archive_path) as archive:
         assert tuple(archive.namelist()) == REQUIRED
         assert all("/" not in name for name in archive.namelist())

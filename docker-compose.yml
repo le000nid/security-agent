@@ -17,6 +17,7 @@ services:
       retries: 20
       start_period: 15s
   demo-full:
+    profiles: ["lab"]
     build: ./targets/demo-full
     image: ai-security-demo-full:0.4.1
     user: "1000:1000"
@@ -31,6 +32,7 @@ services:
       timeout: 3s
       retries: 15
   dan-lab:
+    profiles: ["lab"]
     build: ./targets/dan-lab
     image: ai-security-dan-lab:0.4.1
     user: "1000:1000"
@@ -45,6 +47,7 @@ services:
       timeout: 3s
       retries: 15
   nosqli-lab:
+    profiles: ["lab"]
     image: bkimminich/juice-shop:v20.2.0
     environment:
       NODE_CONFIG: '{"challenges":{"safetyMode":"disabled"}}'
@@ -93,6 +96,7 @@ services:
       retries: 20
       start_period: 10s
   ssrf-lab:
+    profiles: ["lab"]
     build: ./targets/ssrf-lab
     image: ai-security-ssrf-lab:0.4.1
     user: "1000:1000"
@@ -106,6 +110,7 @@ services:
       timeout: 3s
       retries: 15
   security-key-lab:
+    profiles: ["lab"]
     build: ./targets/security-key-lab
     image: ai-security-key-lab:0.4.1
     user: "1000:1000"
@@ -160,7 +165,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-    environment:
+    environment: &agent-environment
       LLM_PROVIDER: ${LLM_PROVIDER:-}
       LLM_MODEL: ${LLM_MODEL:-auto}
       LLM_MODEL_POLICY: ${LLM_MODEL_POLICY:-fast}
@@ -188,6 +193,9 @@ services:
   ui:
     <<: *agent
     profiles: ["ui"]
+    environment:
+      <<: *agent-environment
+      LAB_CONTROL_ENABLED: "1"
     command: ["ui", "--host", "0.0.0.0", "--port", "8080"]
     ports: ["127.0.0.1:8080:8080"]
     restart: unless-stopped

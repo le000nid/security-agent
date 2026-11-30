@@ -3,3 +3,4 @@
 table{min-width:700px}td:last-child{max-width:250px}
 .answer{white-space:pre-wrap}#chat-history button{margin:5px 8px 5px 0}#chat-context{overflow-wrap:anywhere}#llm-status{overflow-wrap:anywhere}
 .chat-warning{border-left:4px solid #e8ba69;background:#342d22;padding:12px;color:#ffe0a4;border-radius:5px}
+.method-picker{border-top:1px solid #344154;margin:24px 0;padding-top:22px}.method-picker .actions{margin:12px 0}.method-picker details{padding:12px 0}.method-choice{display:grid;grid-template-columns:22px 1fr;column-gap:10px;align-items:start;padding:10px 12px;margin:6px 0;border:1px solid #344154;border-radius:8px;background:#14202d}.method-choice input{grid-row:1/3;margin:2px 0}.method-choice small{grid-column:2;font-weight:400}.method-choice:has(input:disabled){opacity:.65}#selected-method-count{color:#8ddfca;font-weight:700}#benchmark-labs,#benchmark-sources,#benchmark-regressions{margin-top:16px}

@@ -14,6 +14,7 @@ from app.benchmarks import Benchmark, BenchmarkId, BenchmarkRegistry, Mode
 from app.config import ReportLanguage, ReportTone, Settings
 from app.events import Observer, RunEvent, emit
 from app.llm import OpenAICompatibleClient
+from app.methods import MethodId, MethodRegistry
 from app.preflight import check_target_reachable
 from app.presentation import run_banner
 from app.runs import RunPaths
@@ -31,6 +32,7 @@ class RunRequest(BaseModel):
     report_language: ReportLanguage | None = None
     target_url: str | None = None
     source_path: str | None = None
+    method_ids: list[MethodId] | None = None
 
 
 class RunResult(BaseModel):
@@ -59,6 +61,13 @@ class RunService:
         self.client_factory = client_factory or OpenAICompatibleClient
         self.planner_factory = planner_factory or Planner
         self.preflight = preflight or check_target_reachable
+        self._methods: MethodRegistry | None = None
+
+    @property
+    def methods(self) -> MethodRegistry:
+        if self._methods is None:
+            self._methods = MethodRegistry.load(self.benchmarks)
+        return self._methods
 
     def resolve(
         self, request: RunRequest
@@ -84,6 +93,10 @@ class RunService:
             raise ValueError("source_required")
         target = validate_target_url(target) if target else None
         source = str(validate_source_path(source)) if source else None
+        if request.method_ids is not None:
+            if benchmark is None:
+                raise ValueError("methods_require_benchmark")
+            self.methods.select(request.method_ids, benchmark, mode)
         return benchmark, mode, target, source
 
     def run(self, request: RunRequest, observer: Observer | None = None) -> RunResult:
@@ -101,7 +114,18 @@ class RunService:
             mode=mode,
             benchmark_id=benchmark.id if benchmark else None,
             benchmark_name=benchmark.name if benchmark else None,
-            nosqli_profiles=benchmark.nosqli_profiles if benchmark else [],
+            nosqli_profiles=(
+                [
+                    method.removeprefix("nosqli:")
+                    for method in request.method_ids
+                    if method.startswith("nosqli:")
+                ]
+                if request.method_ids is not None
+                else benchmark.nosqli_profiles
+                if benchmark
+                else []
+            ),
+            selected_methods=request.method_ids or [],
             same_application=bool(benchmark and mode == "full"),
             llm_enabled=request.llm_enabled,
             benchmark_expected=benchmark.expected_findings if benchmark else None,
@@ -212,6 +236,8 @@ class RunService:
             summary={
                 "benchmark_id": state.benchmark_id,
                 "mode": state.mode,
+                "selected_methods": state.selected_methods,
+                "method_results": state.method_results,
                 "warnings": state.warnings,
                 "finish_reason": state.finish_reason,
                 "ai_brief": state.ai_brief.model_dump() if state.ai_brief else None,

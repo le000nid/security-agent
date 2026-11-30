@@ -16,7 +16,9 @@ class NucleiError(RuntimeError):
     """Raised when Nuclei cannot be started or exits unsuccessfully."""
 
 
-def run_nuclei(target_url: str, output_path: Path) -> None:
+def run_nuclei(
+    target_url: str, output_path: Path, *, template_ids: tuple[str, ...] | None = None
+) -> None:
     """Run Nuclei against an already validated target and write JSONL output."""
 
     target_url = validate_target_url(target_url)
@@ -28,6 +30,17 @@ def run_nuclei(target_url: str, output_path: Path) -> None:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("", encoding="utf-8")
+    if template_ids is None:
+        templates = [TEMPLATE_DIRECTORY]
+    else:
+        available = {path.stem: path for path in TEMPLATE_DIRECTORY.glob("*.yaml")}
+        if (
+            not template_ids
+            or len(set(template_ids)) != len(template_ids)
+            or not set(template_ids).issubset(available)
+        ):
+            raise ValueError("invalid_nuclei_template_selection")
+        templates = [available[template_id] for template_id in template_ids]
     command = [
         executable,
         "-u",
@@ -36,8 +49,6 @@ def run_nuclei(target_url: str, output_path: Path) -> None:
         "-o",
         str(output_path),
         "-silent",
-        "-t",
-        str(TEMPLATE_DIRECTORY),
         "-type",
         "http",
         "-disable-redirects",
@@ -46,6 +57,8 @@ def run_nuclei(target_url: str, output_path: Path) -> None:
         "-rate-limit",
         "5",
     ]
+    for template in templates:
+        command.extend(("-t", str(template)))
     try:
         with TemporaryDirectory(prefix="nuclei-lab-") as home:
             completed = subprocess.run(

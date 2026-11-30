@@ -93,7 +93,22 @@ class Benchmark(BaseModel):
                     baseline_count = len(entries)
             except (OSError, ValueError):
                 pass
-        return {**self.model_dump(mode="json"), "baseline_count": baseline_count}
+        group = (
+            "application"
+            if self.id in {"juice-shop", "demo-full"}
+            else "regression"
+            if "regression" in self.tags
+            or "control" in self.tags
+            or "profiles" in self.tags
+            else "source"
+            if self.source_path and not self.target_url
+            else "lab"
+        )
+        return {
+            **self.model_dump(mode="json"),
+            "baseline_count": baseline_count,
+            "group": group,
+        }
 
     def local_source(self) -> str | None:
         if self.source_path is None:
