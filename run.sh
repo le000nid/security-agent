@@ -5,7 +5,7 @@ check_docker
 runtime_dirs
 command="${1:-agent}"
 if [ "$#" -gt 0 ]; then shift; fi
-case "$command" in agent|scan|deterministic|doctor|latest|ui|benchmarks) ;; *) fail 'Use agent, scan, deterministic, doctor, latest, ui, or benchmarks.' ;; esac
+case "$command" in agent|scan|deterministic|doctor|latest|ui|benchmarks|challenge) ;; *) fail 'Use agent, scan, deterministic, doctor, latest, ui, benchmarks, or challenge.' ;; esac
 if [ "$command" = ui ]; then
   ensure_image
   start_all_benchmark_labs
@@ -39,5 +39,11 @@ case "$command" in agent|scan|deterministic)
     if [ "$scope" != dast ] && ! $has_source; then set -- --source-path /targets/sample-app "$@"; fi
   fi
 ;; esac
+if [ "$command" = challenge ]; then
+  # Challenge profiles are local/offline: run in the image without lab setup.
+  ensure_image
+  docker compose --profile agent run --rm --no-deps -v "$(pwd)/runs:/app/runs" agent "$command" "$@"
+  exit 0
+fi
 ensure_image
 docker compose --profile agent run --rm --no-deps agent "$command" "$@"

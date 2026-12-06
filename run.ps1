@@ -8,7 +8,7 @@ try {
         $command = $Forwarded[0]
         $Forwarded = @($Forwarded | Select-Object -Skip 1)
     }
-    if ($command -notin @('agent', 'scan', 'deterministic', 'doctor', 'latest', 'ui', 'benchmarks')) { throw 'Use agent, scan, deterministic, doctor, latest, ui, or benchmarks.' }
+    if ($command -notin @('agent', 'scan', 'deterministic', 'doctor', 'latest', 'ui', 'benchmarks', 'challenge')) { throw 'Use agent, scan, deterministic, doctor, latest, ui, benchmarks, or challenge.' }
     if ($command -eq 'ui') {
         Initialize-AgentImage
         Start-AllBenchmarkLabs
@@ -17,6 +17,12 @@ try {
         Invoke-Docker compose --profile ui up -d --no-deps --force-recreate --wait --wait-timeout 180 ui
         Write-Host 'AI Security Agent UI: http://127.0.0.1:8080'
         exit 0
+    }
+    if ($command -eq 'challenge') {
+        # Challenge profiles are local/offline: run in the image without lab setup.
+        Initialize-AgentImage
+        & docker compose --profile agent run --rm --no-deps -v "${PWD}/runs:/app/runs" agent $command @Forwarded
+        exit $LASTEXITCODE
     }
     $defaults = @()
     if ($command -in @('agent', 'scan', 'deterministic')) {

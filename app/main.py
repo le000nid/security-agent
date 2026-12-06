@@ -55,6 +55,7 @@ def run(argv: list[str] | None = None) -> int:
         "latest",
         "ui",
         "benchmarks",
+        "challenge",
         "--version",
         "--help",
         "-h",
