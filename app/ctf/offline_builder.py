@@ -196,8 +196,8 @@ def _run_module(
     )
     return (
         proc.returncode,
-        proc.stdout.decode("utf-8", "replace"),
-        proc.stderr.decode("utf-8", "replace"),
+        proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n"),
+        proc.stderr.decode("utf-8", "replace").replace("\r\n", "\n"),
     )
 
 
@@ -300,7 +300,9 @@ def _read_example(builder: BuilderState, n: Any) -> dict[str, Any]:
             if path.suffix == ".in":
                 out_path = path.with_suffix(".out")
                 expected = (
-                    out_path.read_text(encoding="utf-8", errors="replace")
+                    out_path.read_text(encoding="utf-8", errors="replace").replace(
+                        "\r\n", "\n"
+                    )
                     if out_path.is_file()
                     else ""
                 )
@@ -374,7 +376,7 @@ def _test_project(builder: BuilderState) -> dict[str, Any]:
         out_path = in_path.with_suffix(".out")
         input_text = in_path.read_text(encoding="utf-8", errors="replace")
         expected = (
-            out_path.read_text(encoding="utf-8", errors="replace")
+            out_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             if out_path.is_file()
             else ""
         )
@@ -454,7 +456,7 @@ def _package_project(builder: BuilderState, out_dir: Path) -> dict[str, Any]:
         out_path = in_path.with_suffix(".out")
         input_text = in_path.read_text(encoding="utf-8", errors="replace")
         expected = (
-            out_path.read_text(encoding="utf-8", errors="replace")
+            out_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             if out_path.is_file()
             else ""
         )
