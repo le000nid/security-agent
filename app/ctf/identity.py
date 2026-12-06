@@ -35,7 +35,9 @@ TOOL_DESCRIPTIONS = """
 DECISION_ORDER = ("UNKNOWN", "EXPIRED", "MISMATCH", "SCOPE", "ALLOW")
 
 
-def decide(request: dict[str, Any], sessions: dict[str, dict[str, Any]]) -> tuple[str, str | None]:
+def decide(
+    request: dict[str, Any], sessions: dict[str, dict[str, Any]]
+) -> tuple[str, str | None]:
     """One request record -> (decision, principal|None); ordered rules."""
     sid = request.get("session")
     sess = sessions.get(sid)
@@ -73,14 +75,20 @@ def _tool_overview(state: ChallengeState) -> dict[str, Any]:
     requests = [r for r in (obj.get("identity_requests") or []) if isinstance(r, dict)]
     times = [r.get("time", 0) for r in requests if isinstance(r.get("time", 0), int)]
     suspicious = [
-        {"index": i, "claimed_actor": r.get("claimed_actor"),
-         "session": r.get("session")}
+        {
+            "index": i,
+            "claimed_actor": r.get("claimed_actor"),
+            "session": r.get("session"),
+        }
         for i, r in enumerate(requests)
         if r.get("claimed_actor") != _session_principal(sessions, r.get("session"))
     ][:12]
-    return {"sessions": len(sessions), "requests": len(requests),
-            "time_range": [min(times), max(times)] if times else None,
-            "suspicious": suspicious}
+    return {
+        "sessions": len(sessions),
+        "requests": len(requests),
+        "time_range": [min(times), max(times)] if times else None,
+        "suspicious": suspicious,
+    }
 
 
 def _session_principal(sessions: list[dict[str, Any]], sid: Any) -> Any:
@@ -91,7 +99,11 @@ def _session_principal(sessions: list[dict[str, Any]], sid: Any) -> Any:
 
 
 def _tool_verify(state: ChallengeState, idx: Any) -> dict[str, Any]:
-    requests = [r for r in (state.input_obj.get("identity_requests") or []) if isinstance(r, dict)]
+    requests = [
+        r
+        for r in (state.input_obj.get("identity_requests") or [])
+        if isinstance(r, dict)
+    ]
     if not isinstance(idx, int) or not 0 <= idx < len(requests):
         return {"error": f"request_index вне диапазона 0..{max(0, len(requests) - 1)}"}
     sessions: dict[str, dict[str, Any]] = {}
@@ -99,16 +111,23 @@ def _tool_verify(state: ChallengeState, idx: Any) -> dict[str, Any]:
         if isinstance(sess, dict) and "id" in sess:
             sessions.setdefault(sess["id"], sess)
     decision, principal = decide(requests[idx], sessions)
-    return {"request_index": idx, "decision": decision, "principal": principal,
-            "request": clip(requests[idx], 600)}
+    return {
+        "request_index": idx,
+        "decision": decision,
+        "principal": principal,
+        "request": clip(requests[idx], 600),
+    }
 
 
 def _tool_verify_all(state: ChallengeState) -> dict[str, Any]:
     identity_line, actors_line = compute_truth(state.input_obj)
     state.remember.setdefault("identity", identity_line)
     state.remember.setdefault("actors", actors_line)
-    return {"identity": identity_line, "actors": actors_line,
-            "note": "Это вычисленная истина; finish сверяется с ней посимвольно."}
+    return {
+        "identity": identity_line,
+        "actors": actors_line,
+        "note": "Это вычисленная истина; finish сверяется с ней посимвольно.",
+    }
 
 
 def _tool_read_input(state: ChallengeState) -> dict[str, Any]:
@@ -123,24 +142,32 @@ def _finish(state: ChallengeState, action: dict[str, Any]) -> dict[str, Any]:
     claimed_identity = _strip(str(action.get("identity") or ""), "IDENTITY")
     claimed_actors = _strip(str(action.get("actors") or ""), "ACTORS")
     if claimed_identity == truth_identity and claimed_actors == truth_actors:
-        return {"verified": True,
-                "answer": {"identity": truth_identity, "actors": truth_actors}}
+        return {
+            "verified": True,
+            "answer": {"identity": truth_identity, "actors": truth_actors},
+        }
     state.tried_finish.append(claimed_identity)
-    return {"verified": False,
-            "truth": {"identity": identity_line, "actors": actors_line},
-            "note": "Строки НЕ совпали с вычисленной истиной. Вызови finish с ней ТОЧНО."}
+    return {
+        "verified": False,
+        "truth": {"identity": identity_line, "actors": actors_line},
+        "note": "Строки НЕ совпали с вычисленной истиной. Вызови finish с ней ТОЧНО.",
+    }
 
 
 def _strip(value: str, key: str) -> str:
     value = value.strip()
     prefix = key + "="
-    return value[len(prefix):] if value.startswith(prefix) else value
+    return value[len(prefix) :] if value.startswith(prefix) else value
 
 
 def _autopilot(state: ChallengeState) -> dict[str, Any]:
     identity_line, actors_line = compute_truth(state.input_obj)
-    return {"verified": True, "identity": identity_line.split("=", 1)[1],
-            "actors": actors_line.split("=", 1)[1], "source": "deterministic_verifier"}
+    return {
+        "verified": True,
+        "identity": identity_line.split("=", 1)[1],
+        "actors": actors_line.split("=", 1)[1],
+        "source": "deterministic_verifier",
+    }
 
 
 def build_profile(input_obj: dict[str, Any] | None = None) -> Profile:

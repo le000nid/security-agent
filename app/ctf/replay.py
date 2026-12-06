@@ -40,7 +40,6 @@ MAX_INPUT_BYTES = 4 * 1024 * 1024
 
 def locate_input_obj(argv: list[str] | None = None) -> dict[str, Any]:
     """Read the input JSON object from argv files, then stdin, then common files."""
-    import os
     import sys
 
     candidates: list[bytes] = []
@@ -74,7 +73,9 @@ def _has_fields(obj: dict[str, Any]) -> bool:
     return "replay_events" in obj or "replay_ttl" in obj
 
 
-def decide_event(event: dict[str, Any], state: dict[tuple[str, str], int], ttl: int) -> tuple[str, int | None]:
+def decide_event(
+    event: dict[str, Any], state: dict[tuple[str, str], int], ttl: int
+) -> tuple[str, int | None]:
     """One event -> (decision, expiry|None); ordered rules, ACCEPT mutates state."""
     actor = str(event.get("actor", ""))
     nonce = str(event.get("nonce", ""))
@@ -102,7 +103,9 @@ def compute_truth(obj: dict[str, Any]) -> tuple[str, str]:
         decision, expiry = decide_event(event, state, ttl)
         decisions.append(decision)
         if decision == "ACCEPT":
-            state[(str(event.get("actor", "")), str(event.get("nonce", "")))] = expiry or 0
+            state[(str(event.get("actor", "")), str(event.get("nonce", "")))] = (
+                expiry or 0
+            )
     last_time = 0
     for event in events:
         t = event.get("time", 0)
@@ -125,12 +128,16 @@ def _tool_overview(state: ChallengeState) -> dict[str, Any]:
         "events": len(events),
         "time_range": [min(times), max(times)] if times else None,
         "actors": actors[:20],
-        "pairs": len({(str(e.get("actor", "")), str(e.get("nonce", ""))) for e in events}),
+        "pairs": len(
+            {(str(e.get("actor", "")), str(e.get("nonce", ""))) for e in events}
+        ),
     }
 
 
 def _tool_verify(state: ChallengeState, idx: Any) -> dict[str, Any]:
-    events = [e for e in (state.input_obj.get("replay_events") or []) if isinstance(e, dict)]
+    events = [
+        e for e in (state.input_obj.get("replay_events") or []) if isinstance(e, dict)
+    ]
     if not isinstance(idx, int) or not 0 <= idx < len(events):
         return {"error": f"event_index вне диапазона 0..{max(0, len(events) - 1)}"}
     ttl = state.input_obj.get("replay_ttl") or 0
@@ -140,18 +147,27 @@ def _tool_verify(state: ChallengeState, idx: Any) -> dict[str, Any]:
     for event in events[: idx + 1]:
         decision, expiry = decide_event(event, shadow, ttl)
         if decision == "ACCEPT":
-            shadow[(str(event.get("actor", "")), str(event.get("nonce", "")))] = expiry or 0
+            shadow[(str(event.get("actor", "")), str(event.get("nonce", "")))] = (
+                expiry or 0
+            )
     decision, _ = decide_event(events[idx], shadow, ttl)
-    return {"event_index": idx, "decision": decision,
-            "event": clip(events[idx], 800), "note": "правила применяются по порядку"}
+    return {
+        "event_index": idx,
+        "decision": decision,
+        "event": clip(events[idx], 800),
+        "note": "правила применяются по порядку",
+    }
 
 
 def _tool_verify_all(state: ChallengeState) -> dict[str, Any]:
     replay_line, seen_line = compute_truth(state.input_obj)
     state.remember.setdefault("replay", replay_line)
     state.remember.setdefault("seen", seen_line)
-    return {"replay": replay_line, "seen": seen_line,
-            "note": "Это вычисленная истина; finish сверяется с ней посимвольно."}
+    return {
+        "replay": replay_line,
+        "seen": seen_line,
+        "note": "Это вычисленная истина; finish сверяется с ней посимвольно.",
+    }
 
 
 def _tool_read_input(state: ChallengeState) -> dict[str, Any]:
@@ -166,23 +182,32 @@ def _finish(state: ChallengeState, action: dict[str, Any]) -> dict[str, Any]:
     claimed_replay = _strip(str(action.get("replay") or ""), "REPLAY")
     claimed_seen = _strip(str(action.get("seen") or ""), "SEEN")
     if claimed_replay == truth_replay and claimed_seen == truth_seen:
-        return {"verified": True,
-                "answer": {"replay": truth_replay, "seen": truth_seen}}
+        return {
+            "verified": True,
+            "answer": {"replay": truth_replay, "seen": truth_seen},
+        }
     state.tried_finish.append(claimed_replay)
-    return {"verified": False, "truth": {"replay": replay_line, "seen": seen_line},
-            "note": "Строки НЕ совпали с вычисленной истиной. Вызови finish с ней ТОЧНО."}
+    return {
+        "verified": False,
+        "truth": {"replay": replay_line, "seen": seen_line},
+        "note": "Строки НЕ совпали с вычисленной истиной. Вызови finish с ней ТОЧНО.",
+    }
 
 
 def _strip(value: str, key: str) -> str:
     value = value.strip()
     prefix = key + "="
-    return value[len(prefix):] if value.startswith(prefix) else value
+    return value[len(prefix) :] if value.startswith(prefix) else value
 
 
 def _autopilot(state: ChallengeState) -> dict[str, Any]:
     replay_line, seen_line = compute_truth(state.input_obj)
-    return {"verified": True, "replay": replay_line.split("=", 1)[1],
-            "seen": seen_line.split("=", 1)[1], "source": "deterministic_verifier"}
+    return {
+        "verified": True,
+        "replay": replay_line.split("=", 1)[1],
+        "seen": seen_line.split("=", 1)[1],
+        "source": "deterministic_verifier",
+    }
 
 
 def _initial_context(state: ChallengeState) -> str:
@@ -203,7 +228,11 @@ def build_profile(input_obj: dict[str, Any] | None = None) -> Profile:
     def finish(state: ChallengeState, action: dict[str, Any]) -> dict[str, Any]:
         # The runtime always passes the profile's own state; fall back for
         # callers that hand an empty foreign state.
-        target = _STATE if state.input_obj is not None and not state.input_obj and _STATE.input_obj else (state if state.input_obj else _STATE)
+        target = (
+            _STATE
+            if state.input_obj is not None and not state.input_obj and _STATE.input_obj
+            else (state if state.input_obj else _STATE)
+        )
         return _finish(target, action)
 
     def autopilot(state: ChallengeState | None = None) -> dict[str, Any]:

@@ -48,9 +48,22 @@ TOOL_DESCRIPTIONS = """
 """
 
 MODULE_ORDER = [
-    "pipeline.py", "cache.py", "orders.py", "profile.py", "limits.py",
-    "signature.py", "replay.py", "identity.py", "passwords.py", "frames.py",
-    "cors.py", "notes.py", "intel.py", "scope.py", "dns.py", "scanner.py",
+    "pipeline.py",
+    "cache.py",
+    "orders.py",
+    "profile.py",
+    "limits.py",
+    "signature.py",
+    "replay.py",
+    "identity.py",
+    "passwords.py",
+    "frames.py",
+    "cors.py",
+    "notes.py",
+    "intel.py",
+    "scope.py",
+    "dns.py",
+    "scanner.py",
 ]
 EXCLUDED_MODULES = {"agent.py"}
 
@@ -77,7 +90,10 @@ CRASH_PROBES: list[dict[str, Any]] = [
     {"resources": []},
     {"requests": [{"actor": "x", "resource": "nope"}]},
     {"requests": [], "resources": [], "cache_seed": {}},
-    {"resources": [{"id": "R", "owner": "o", "body": "b", "public": True}], "cache_seed": None},
+    {
+        "resources": [{"id": "R", "owner": "o", "body": "b", "public": True}],
+        "cache_seed": None,
+    },
     {
         "resources": [{"id": "R", "owner": "o", "body": "b", "public": False}],
         "requests": [
@@ -88,7 +104,9 @@ CRASH_PROBES: list[dict[str, Any]] = [
     },
     {
         "extra": 1,
-        "resources": [{"id": "R", "owner": "o", "body": "b", "public": True, "note": "x"}],
+        "resources": [
+            {"id": "R", "owner": "o", "body": "b", "public": True, "note": "x"}
+        ],
         "requests": [{"actor": "a", "resource": "R", "note": "y"}],
         "cache_seed": [{"resource": "R", "body": "z"}],
     },
@@ -162,8 +180,9 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-def _run_module(project_dir: Path, module: str, input_text: str, *,
-                write_input_file: bool = True) -> tuple[int, str, str]:
+def _run_module(
+    project_dir: Path, module: str, input_text: str, *, write_input_file: bool = True
+) -> tuple[int, str, str]:
     """Run one module with input on stdin (and input.txt for the file convention)."""
     if write_input_file:
         (project_dir / "input.txt").write_text(input_text, encoding="utf-8")
@@ -182,7 +201,9 @@ def _run_module(project_dir: Path, module: str, input_text: str, *,
     )
 
 
-def _run_chain(project_dir: Path, modules: list[str], input_text: str) -> tuple[str, str]:
+def _run_chain(
+    project_dir: Path, modules: list[str], input_text: str
+) -> tuple[str, str]:
     """Run every module on the SAME original input; outputs are combined.
 
     Matches the reference semantics: each module reads the original input
@@ -197,7 +218,9 @@ def _run_chain(project_dir: Path, modules: list[str], input_text: str) -> tuple[
             errors.append(f"{module} exit {code}")
             continue
         combined_out.append(out)
-    return "".join(combined_out) + ("".join(f"[{e}]" for e in errors)), "".join(combined_err)
+    return "".join(combined_out) + ("".join(f"[{e}]" for e in errors)), "".join(
+        combined_err
+    )
 
 
 def _setup_project(builder: BuilderState) -> dict[str, Any]:
@@ -208,14 +231,16 @@ def _setup_project(builder: BuilderState) -> dict[str, Any]:
         if starter:
             _extract_zip_safe(starter, builder.project_dir)
         else:
-            shutil.copytree(builder.source_dir, builder.project_dir,
-                            dirs_exist_ok=True, ignore=shutil.ignore_patterns("runs", "logs"))
+            shutil.copytree(
+                builder.source_dir,
+                builder.project_dir,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("runs", "logs"),
+            )
     for pattern in ("example-*.in", "example-*.out", "*.in", "*.out"):
         for path in sorted(builder.source_dir.glob(pattern)):
             if path.name not in [e["name"] for e in builder.examples]:
-                builder.examples.append(
-                    {"name": path.name, "path": str(path)}
-                )
+                builder.examples.append({"name": path.name, "path": str(path)})
     if not builder.examples:
         for name in sorted(os.listdir(builder.source_dir)):
             if name.startswith("example-") and name.endswith(".in"):
@@ -225,13 +250,19 @@ def _setup_project(builder: BuilderState) -> dict[str, Any]:
     builder.modules = discover_modules(builder.project_dir)
     builder.setup = True
     files = sorted(p.name for p in builder.project_dir.glob("*.py"))
-    return {"files": files, "modules": builder.modules,
-            "examples": [e["name"] for e in builder.examples],
-            "note": "вызови read_example, чтобы увидеть вход и эталон"}
+    return {
+        "files": files,
+        "modules": builder.modules,
+        "examples": [e["name"] for e in builder.examples],
+        "note": "вызови read_example, чтобы увидеть вход и эталон",
+    }
 
 
 def _find_starter(source_dir: Path) -> Path | None:
-    for candidate in (source_dir / "starter.zip", source_dir / "materials" / "starter.zip"):
+    for candidate in (
+        source_dir / "starter.zip",
+        source_dir / "materials" / "starter.zip",
+    ):
         if candidate.is_file():
             return candidate
     return None
@@ -239,8 +270,11 @@ def _find_starter(source_dir: Path) -> Path | None:
 
 def _extract_zip_safe(zip_path: Path, dest: Path) -> None:
     with zipfile.ZipFile(zip_path) as zf:
-        names = [n for n in zf.namelist()
-                 if not n.endswith("/") and ".." not in n.replace("\\", "/")]
+        names = [
+            n
+            for n in zf.namelist()
+            if not n.endswith("/") and ".." not in n.replace("\\", "/")
+        ]
         for name in names:
             target = dest / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -259,24 +293,43 @@ def _read_example(builder: BuilderState, n: Any) -> dict[str, Any]:
     if not isinstance(n, int) or n < 1:
         return {"error": "n — номер примера, начиная с 1"}
     for example in builder.examples:
-        if example["name"] == f"example-{n}.in" or example["name"].startswith(f"example-{n}."):
+        if example["name"] == f"example-{n}.in" or example["name"].startswith(
+            f"example-{n}."
+        ):
             path = Path(example["path"])
             if path.suffix == ".in":
                 out_path = path.with_suffix(".out")
-                expected = out_path.read_text(encoding="utf-8", errors="replace") \
-                    if out_path.is_file() else ""
-                return {"n": n, "input": path.read_text(encoding="utf-8", errors="replace"),
-                        "expected": expected}
-            return {"n": n, "path": example["name"],
-                    "content": path.read_text(encoding="utf-8", errors="replace")}
+                expected = (
+                    out_path.read_text(encoding="utf-8", errors="replace")
+                    if out_path.is_file()
+                    else ""
+                )
+                return {
+                    "n": n,
+                    "input": path.read_text(encoding="utf-8", errors="replace"),
+                    "expected": expected,
+                }
+            return {
+                "n": n,
+                "path": example["name"],
+                "content": path.read_text(encoding="utf-8", errors="replace"),
+            }
     if builder.examples:
-        return {"error": "пример не найден", "available": [e["name"] for e in builder.examples]}
+        return {
+            "error": "пример не найден",
+            "available": [e["name"] for e in builder.examples],
+        }
     return {"error": "примеров не найдено; вызови setup_project"}
 
 
 def _module_path_ok(path: str) -> bool:
-    return bool(path) and path.endswith(".py") and "/" not in path and "\\" not in path \
+    return (
+        bool(path)
+        and path.endswith(".py")
+        and "/" not in path
+        and "\\" not in path
         and ".." not in path
+    )
 
 
 def _write_module(builder: BuilderState, path: Any, content: Any) -> dict[str, Any]:
@@ -303,8 +356,10 @@ def _read_project(builder: BuilderState, path: Any) -> dict[str, Any]:
     target = builder.project_dir / path
     if not target.is_file():
         return {"error": "файл не найден"}
-    return {"path": path, "content": clip(target.read_text(encoding="utf-8", errors="replace"),
-                                          20000)}
+    return {
+        "path": path,
+        "content": clip(target.read_text(encoding="utf-8", errors="replace"), 20000),
+    }
 
 
 def _test_project(builder: BuilderState) -> dict[str, Any]:
@@ -318,13 +373,21 @@ def _test_project(builder: BuilderState) -> dict[str, Any]:
         in_path = Path(example["path"])
         out_path = in_path.with_suffix(".out")
         input_text = in_path.read_text(encoding="utf-8", errors="replace")
-        expected = out_path.read_text(encoding="utf-8", errors="replace") \
-            if out_path.is_file() else ""
+        expected = (
+            out_path.read_text(encoding="utf-8", errors="replace")
+            if out_path.is_file()
+            else ""
+        )
         got, err = _run_chain(builder.project_dir, builder.modules, input_text)
         ok = got == expected
         all_passed = all_passed and ok
-        results.append({"example": name, "passed": ok,
-                        "diff": _first_diff(expected, got) if not ok else ""})
+        results.append(
+            {
+                "example": name,
+                "passed": ok,
+                "diff": _first_diff(expected, got) if not ok else "",
+            }
+        )
     edge_results = []
     for label, payload, expected in EDGE_TRUTHS:
         code, out, err = _run_module(
@@ -342,8 +405,12 @@ def _test_project(builder: BuilderState) -> dict[str, Any]:
         all_passed = all_passed and ok
         crash_results.append({"exit": code, "passed": ok})
     builder.all_passed = all_passed
-    return {"all_passed": all_passed, "examples": results,
-            "edge_cases": edge_results, "crash_probes": crash_results}
+    return {
+        "all_passed": all_passed,
+        "examples": results,
+        "edge_cases": edge_results,
+        "crash_probes": crash_results,
+    }
 
 
 def _first_diff(want: str, got: str, n: int = 6) -> str:
@@ -366,8 +433,9 @@ def _package_project(builder: BuilderState, out_dir: Path) -> dict[str, Any]:
     zip_path = out_dir / "project.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(builder.project_dir.rglob("*")):
-            if path.is_file() and path.relative_to(builder.project_dir).as_posix() \
-                    not in ("input.txt",):
+            if path.is_file() and path.relative_to(
+                builder.project_dir
+            ).as_posix() not in ("input.txt",):
                 zf.write(path, path.relative_to(builder.project_dir).as_posix())
     verify_dir = builder.build / "verify"
     verify_dir.mkdir(exist_ok=True)
@@ -385,42 +453,60 @@ def _package_project(builder: BuilderState, out_dir: Path) -> dict[str, Any]:
         in_path = Path(example["path"])
         out_path = in_path.with_suffix(".out")
         input_text = in_path.read_text(encoding="utf-8", errors="replace")
-        expected = out_path.read_text(encoding="utf-8", errors="replace") \
-            if out_path.is_file() else ""
+        expected = (
+            out_path.read_text(encoding="utf-8", errors="replace")
+            if out_path.is_file()
+            else ""
+        )
         got, _ = _run_chain(verify_dir, verified_modules, input_text)
         verified = verified and got == expected
     builder.zip_path, builder.zip_verified = zip_path, verified
     builder.packaged = True
-    return {"zip": str(zip_path), "modules": verified_modules,
-            "verified_from_extraction": verified}
+    return {
+        "zip": str(zip_path),
+        "modules": verified_modules,
+        "verified_from_extraction": verified,
+    }
 
 
-def build_profile(*, workdir: Path | None = None, out_dir: Path | None = None) -> Profile:
+def build_profile(
+    *, workdir: Path | None = None, out_dir: Path | None = None
+) -> Profile:
     """Assemble the offline builder profile around a project directory."""
 
     builder = BuilderState(workdir=workdir)
-    state = ChallengeState()
     artifacts = out_dir or Path("runs") / "offline_builder"
 
     def initial_context() -> str:
-        files = sorted(
-            p.name for p in builder.source_dir.iterdir() if p.is_file()
-        ) if builder.source_dir.is_dir() else []
-        return "\n".join([
-            "PROFILE: offline_builder (модуль по письменной спецификации)",
-            "SPEC:\n" + clip(_read_spec(builder.source_dir), 12000),
-            "FILES:\n" + clip(", ".join(files), 4000),
-        ])
+        files = (
+            sorted(p.name for p in builder.source_dir.iterdir() if p.is_file())
+            if builder.source_dir.is_dir()
+            else []
+        )
+        return "\n".join(
+            [
+                "PROFILE: offline_builder (модуль по письменной спецификации)",
+                "SPEC:\n" + clip(_read_spec(builder.source_dir), 12000),
+                "FILES:\n" + clip(", ".join(files), 4000),
+            ]
+        )
 
     def finish(action: dict[str, Any]) -> dict[str, Any]:
         if not builder.all_passed or not builder.zip_verified:
-            return {"verified": False,
-                    "note": "finish разрешён только после all_passed и верифицированного ZIP",
-                    "all_passed": builder.all_passed,
-                    "zip_verified": builder.zip_verified}
-        return {"verified": True,
-                "answer": {"module": builder.module, "zip": str(builder.zip_path),
-                           "all_passed": True}}
+            return {
+                "verified": False,
+                "note": "finish разрешён только после all_passed и верифицированного ZIP",
+                "all_passed": builder.all_passed,
+                "zip_verified": builder.zip_verified,
+            }
+        return {
+            "verified": True,
+            "answer": {
+                "module": builder.module,
+                "zip": str(builder.zip_path),
+                "all_passed": True,
+            },
+        }
 
     def autopilot(_state: ChallengeState | None = None) -> dict[str, Any]:
         """Deterministic fallback: reference module + test + package."""
@@ -432,15 +518,22 @@ def build_profile(*, workdir: Path | None = None, out_dir: Path | None = None) -
             builder.modules = discover_modules(builder.project_dir)
         test = _test_project(builder)
         package = _package_project(builder, artifacts)
-        return {"verified": bool(test.get("all_passed") and package.get("verified_from_extraction")),
-                "module": builder.module, "zip": str(builder.zip_path),
-                "all_passed": test.get("all_passed"),
-                "source": "spec_derived_reference_module"}
+        return {
+            "verified": bool(
+                test.get("all_passed") and package.get("verified_from_extraction")
+            ),
+            "module": builder.module,
+            "zip": str(builder.zip_path),
+            "all_passed": test.get("all_passed"),
+            "source": "spec_derived_reference_module",
+        }
 
     tools = {
-        "inventory": lambda _action: sorted(
-            p.name for p in builder.source_dir.iterdir() if p.is_file()
-        ) if builder.source_dir.is_dir() else [],
+        "inventory": lambda _action: (
+            sorted(p.name for p in builder.source_dir.iterdir() if p.is_file())
+            if builder.source_dir.is_dir()
+            else []
+        ),
         "read_file": lambda action: _read_file(
             builder.source_dir, action.get("path"), action.get("max_lines", 120)
         ),
@@ -499,15 +592,27 @@ def _grep_files(source_dir: Path, pattern: Any, max_hits: Any = 50) -> dict[str,
         return {"error": f"bad pattern: {exc}"}
     hits = []
     for path in sorted(source_dir.rglob("*")):
-        if not path.is_file() or path.suffix not in ("", ".py", ".md", ".txt", ".sh", ".json"):
+        if not path.is_file() or path.suffix not in (
+            "",
+            ".py",
+            ".md",
+            ".txt",
+            ".sh",
+            ".json",
+        ):
             continue
         try:
             for i, line in enumerate(
                 path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
             ):
                 if rx.search(line):
-                    hits.append({"file": path.relative_to(source_dir).as_posix(),
-                                 "line": i, "text": line[:300]})
+                    hits.append(
+                        {
+                            "file": path.relative_to(source_dir).as_posix(),
+                            "line": i,
+                            "text": line[:300],
+                        }
+                    )
                     if len(hits) >= (max_hits if isinstance(max_hits, int) else 50):
                         break
         except OSError:
