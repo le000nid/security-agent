@@ -32,6 +32,16 @@ def run(argv: list[str]) -> int:
     doctor = sub.add_parser("doctor")
     doctor.add_argument("--check-llm", action="store_true")
     doctor.add_argument("--check-benchmarks", action="store_true")
+    challenge = sub.add_parser("challenge")
+    challenge.add_argument(
+        "profile", choices=("replay", "identity", "offline_builder", "ssti")
+    )
+    challenge.add_argument("--input-file", type=Path)
+    challenge.add_argument("--input", help="inline JSON object")
+    challenge.add_argument("--target-url")
+    challenge.add_argument("--workdir", type=Path, default=None)
+    challenge.add_argument("--no-llm", action="store_true")
+    challenge.add_argument("--runs-dir", type=Path, default=Path("runs"))
     latest = sub.add_parser("latest")
     latest.add_argument("--runs-dir", type=Path, default=Path("runs"))
     benchmarks = sub.add_parser("benchmarks")
@@ -87,6 +97,31 @@ def run(argv: list[str]) -> int:
         return diagnose(
             check_llm=args.check_llm, check_benchmarks=args.check_benchmarks
         )
+    if args.command == "challenge":
+        from app.ctf.profiles import load_input_obj, run_challenge
+
+        input_obj = (
+            load_input_obj(args.input_file, args.input)
+            if (args.input_file is not None or args.input is not None)
+            else {}
+        )
+        client = None
+        if not args.no_llm:
+            try:
+                client = OpenAICompatibleClient()
+                client.ensure_model_available()
+            except ValueError:
+                client = None
+        summary = run_challenge(
+            args.profile,
+            client=client,
+            runs_dir=args.runs_dir,
+            target_url=args.target_url,
+            workdir=args.workdir,
+            input_obj=input_obj,
+        )
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        return 0 if summary.get("verified") else 1
     logger = configure_logging(args.verbose)
     try:
         request = RunRequest(
