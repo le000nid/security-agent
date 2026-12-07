@@ -14,6 +14,7 @@ from app.benchmarks import BenchmarkRegistry
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED = {
     "sample-sast",
+    "sast-untrusted-input",
     "juice-shop",
     "demo-full",
     "sast-contours",

@@ -21,7 +21,7 @@ from scripts import lab_manager
 
 def test_catalog_has_reviewed_methods_and_target_applicability():
     registry = MethodRegistry.load()
-    assert len(registry.list()) == 55
+    assert len(registry.list()) == 57
     assert registry.get("sast:python-request-file-read").safe_controls
     assert not registry.get("sast:python-debug-enabled").safe_controls
     target = BenchmarkRegistry.load().get("juice-shop")
@@ -38,6 +38,11 @@ def test_catalog_has_reviewed_methods_and_target_applicability():
         ]
         == "available"
     )
+    document = next(
+        m for m in juice if m["id"] == "dast:juice-shop-confidential-document"
+    )
+    assert document["availability"] == "available"
+    assert document["detector_status"] == "controlled"
     assert (
         next(m for m in juice if m["id"] == "sast:python-debug-enabled")["availability"]
         == "requires_source"
@@ -127,6 +132,7 @@ def test_api_exposes_catalog_and_rejects_empty_selection(tmp_path):
     assert 'id="demo-start"' not in page.text
     assert 'id="method-progress"' in page.text
     assert 'id="scan-progress"' in page.text
+    assert 'id="method-type"' in page.text
     assert 'id="benchmark-result"' in page.text
     methods = client.get("/api/methods?benchmark_id=juice-shop&mode=dast").json()
     assert any(m["availability"] == "available" for m in methods)

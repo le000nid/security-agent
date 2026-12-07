@@ -23,6 +23,42 @@ rules:
     category: command-execution
     confidence: HIGH
     recommendation: Pass an argument list without shell=True whenever possible.
+- id: python-subprocess-untrusted-arguments
+  languages:
+  - python
+  severity: WARNING
+  message: HTTP request data reaches subprocess arguments. Review validation and option handling.
+  mode: taint
+  pattern-sources:
+  - pattern-either:
+    - pattern: $REQ.args[...]
+    - pattern: $REQ.args.get(...)
+    - pattern: $REQ.form[...]
+    - pattern: $REQ.form.get(...)
+    - pattern: $REQ.GET[...]
+    - pattern: $REQ.GET.get(...)
+    - pattern: $REQ.POST[...]
+    - pattern: $REQ.POST.get(...)
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: subprocess.$FUNC($ARGS, ...)
+      - pattern: subprocess.$FUNC(..., args=$ARGS, ...)
+    - pattern-not: subprocess.$FUNC(..., shell=True, ...)
+    - metavariable-regex:
+        metavariable: $FUNC
+        regex: ^(run|call|check_call|check_output|Popen)$
+    - focus-metavariable: $ARGS
+  pattern-sanitizers:
+  - pattern: ipaddress.ip_address(...)
+    exact: true
+  metadata:
+    category: command-execution
+    confidence: MEDIUM
+    recommendation: Keep a fixed executable and options. Validate dynamic operands
+      against an allowlist or parse them as the specific type the executable expects.
+    source_commit: 70499a8
+    source_author: Stepan Gaponov
 - id: python-unsafe-pickle-deserialization
   languages:
   - python

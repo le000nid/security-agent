@@ -125,7 +125,7 @@ def test_demo_continues_after_lab_error_and_saves_child_reports(tmp_path, monkey
     assert summary["run_type"] == "demo"
     assert summary["stages"]["dast"] == "completed_with_warnings"
     assert summary["stages"]["sast"] == "completed"
-    assert len(summary["selected_methods"]) == 55
+    assert len(summary["selected_methods"]) == 57
     assert summary["targets_processed"] == len(summary["children"]) - 1
     assert any(
         item["benchmark_id"] == "ssrf-lab"
@@ -170,7 +170,7 @@ def test_demo_api_plan_and_csrf(tmp_path):
     app = create_app(runs_dir=tmp_path / "runs")
     client = TestClient(app, base_url="http://127.0.0.1")
     plan = client.get("/api/demo/plan").json()
-    assert plan["methods_registered"] == plan["methods_planned"] == 55
+    assert plan["methods_registered"] == plan["methods_planned"] == 57
     assert len(plan["targets"]) >= 20
     assert client.post("/api/demo", json={}).status_code == 403
 

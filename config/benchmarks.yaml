@@ -11,6 +11,17 @@
   tags:
   - educational
   - source-only
+- id: sast-untrusted-input
+  name: Недоверенный ввод в аргументах Python
+  description: Синтетическая пара Semgrep для subprocess, SQL и десериализации.
+  description_ru: Синтетическая пара исходников с положительным и отрицательным контролем. Только для регрессии SAST.
+  capabilities:
+  - sast
+  source_path: /targets/sast-untrusted-input
+  tags:
+  - educational
+  - source-only
+  - curated
 - id: juice-shop
   name: OWASP Juice Shop
   description: Локальный HTTP-стенд OWASP Juice Shop без включённых исходников; только

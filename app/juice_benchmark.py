@@ -20,6 +20,17 @@ CATALOG_SHA256 = "8efa070380ab8f39783eb92cbaaf9df67bcee0f1715eee98a06fb1176051c2
 # A narrow match: the differential HTTP template proves an error disclosure,
 # not SQL injection or successful completion of any separate challenge.
 MAPPINGS = {
+    "directoryListingChallenge": {
+        "method_id": "dast:juice-shop-confidential-document",
+        "template_id": "juice-shop-confidential-document",
+        "finding_title": "Juice Shop confidential document disclosure",
+        "expected_evidence": (
+            "GET /ftp/acquisitions.md возвращает документ с явной пометкой confidential; "
+            "контрольный отсутствующий документ такой пометки не содержит."
+        ),
+        "required_functionality": "Публичный маршрут /ftp/",
+        "limitation": "Подтверждена доступность конкретного документа; доступ к другим файлам не установлен.",
+    },
     "exposedMetricsChallenge": {
         "method_id": "dast:juice-shop-exposed-metrics",
         "template_id": "juice-shop-exposed-metrics",

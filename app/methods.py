@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.benchmarks import Benchmark, BenchmarkRegistry, Mode
+from app.juice_benchmark import MAPPINGS
 from app.resources import config_directory
 
 MethodId = Annotated[str, Field(pattern=r"^(sast|dast|nosqli):[a-z0-9-]+$")]
@@ -16,6 +17,7 @@ MethodId = Annotated[str, Field(pattern=r"^(sast|dast|nosqli):[a-z0-9-]+$")]
 SAST_NAMES = {
     "python-debug-enabled": "Режим отладки Python",
     "python-subprocess-shell-true": "Shell в subprocess",
+    "python-subprocess-untrusted-arguments": "Недоверенный ввод в аргументах subprocess",
     "python-unsafe-pickle-deserialization": "Десериализация pickle",
     "python-obvious-hardcoded-secret": "Секрет в коде Python",
     "python-tls-verification-disabled": "Отключённая проверка TLS в Python",
@@ -48,6 +50,7 @@ SAST_NAMES = {
 }
 
 DAST_NAMES = {
+    "juice-shop-confidential-document": "Открытый конфиденциальный документ Juice Shop",
     "cache-control-missing": "Отсутствует Cache-Control",
     "cookie-missing-httponly": "Cookie без HttpOnly",
     "cookie-missing-samesite": "Cookie без SameSite",
@@ -69,6 +72,7 @@ DAST_NAMES = {
 }
 
 SPECIAL_TEMPLATES = {
+    "juice-shop-confidential-document": "juice-shop",
     "dan-lab-jailbreak": "dan-lab",
     "juice-shop-nosqli-reviews": "nosqli-dast",
     "juice-shop-exposed-metrics": "juice-shop",
@@ -102,6 +106,7 @@ LANGUAGE_SUFFIXES = {
 }
 
 CONTROLLED_SAST_RULES = {
+    "python-subprocess-untrusted-arguments",
     "javascript-sql-query-concatenation",
     "javascript-sql-tainted-query",
     "python-sql-tainted-execute",
@@ -124,6 +129,7 @@ CONTROLLED_SAST_RULES = {
 
 # Reviewed source sets with scanner acceptance contracts outside config/expected/.
 CURATED_SCENARIOS: dict[str, frozenset[str]] = {
+    "sast-untrusted-input": frozenset({"sast:python-subprocess-untrusted-arguments"}),
     "nosqli-sast": frozenset({"sast:javascript-nosqli-tainted-where"}),
     "nosqli-sast-matrix": frozenset(
         {
@@ -180,11 +186,26 @@ class CheckMethod(BaseModel):
     negative_control_targets: tuple[str, ...] = ()
     status: Literal["available"] = "available"
     scanner_ref: str
+    supported_technologies: tuple[str, ...] = ()
+    parameters: tuple[dict, ...] = ()
+    confidence: Literal["LOW", "MEDIUM", "HIGH"] = "MEDIUM"
+    confirmation_criterion: str = "Scanner evidence requires review."
+    source_author: str | None = None
+    source_commit: str | None = None
 
     def ui_metadata(
         self, benchmark: Benchmark | None = None, mode: Mode | None = None
     ) -> dict:
         data = self.model_dump(mode="json", exclude={"scanner_ref"})
+        data["implementation"] = self.tool
+        data["detector_status"] = (
+            "controlled"
+            if self.positive_targets and self.negative_control_targets
+            else "positive_only"
+            if self.positive_targets
+            else "unverified"
+        )
+        data["limitations"] = self.applicability
         if benchmark and benchmark.id not in self.supported_targets:
             data["availability"] = (
                 "requires_source"
@@ -226,6 +247,7 @@ class MethodRegistry:
         entries = benchmarks.list()
         methods: list[CheckMethod] = []
         config = config_directory()
+        measured_juice_methods = {mapping["method_id"] for mapping in MAPPINGS.values()}
         semgrep = yaml.safe_load((config / "semgrep.yaml").read_text(encoding="utf-8"))
         for rule in semgrep["rules"]:
             rule_id = rule["id"]
@@ -258,6 +280,13 @@ class MethodRegistry:
                     requires_source=True,
                     safe_controls=rule_id in CONTROLLED_SAST_RULES,
                     scanner_ref=rule_id,
+                    supported_technologies=tuple(rule["languages"]),
+                    confidence=metadata.get("confidence", "MEDIUM"),
+                    confirmation_criterion=rule["message"],
+                    source_author=metadata.get("source_author"),
+                    source_commit=str(metadata["source_commit"])
+                    if metadata.get("source_commit")
+                    else None,
                 )
             )
         for path in sorted((config / "nuclei").glob("*.yaml")):
@@ -284,8 +313,16 @@ class MethodRegistry:
                     supported_targets=targets,
                     applicability="Работающий локальный HTTP-сервис; индикатор не доказывает эксплуатацию.",
                     required_stand=stand,
-                    safe_controls=bool(stand and stand != "juice-shop"),
+                    safe_controls=bool(stand and stand != "juice-shop")
+                    or f"dast:{template_id}" in measured_juice_methods,
                     scanner_ref=template_id,
+                    supported_technologies=("HTTP",),
+                    confirmation_criterion=str(
+                        template.get("info", {}).get(
+                            "description", "HTTP response match"
+                        )
+                    ),
+                    source_author=str(template.get("info", {}).get("author", "")),
                 )
             )
         profiles = yaml.safe_load(
@@ -307,6 +344,8 @@ class MethodRegistry:
                     required_stand=targets[0] if targets else None,
                     safe_controls=profile_id.endswith("-safe"),
                     scanner_ref=profile_id,
+                    supported_technologies=("MongoDB API",),
+                    confirmation_criterion="Differential response against safe control.",
                 )
             )
         titles_by_benchmark = {}
@@ -337,6 +376,8 @@ class MethodRegistry:
                     (method.tool, scanner_title)
                     in titles_by_benchmark.get(benchmark.id, set())
                     or method.id in CURATED_SCENARIOS.get(benchmark.id, frozenset())
+                    or benchmark.id == "juice-shop"
+                    and method.id in measured_juice_methods
                     or method.tool == "nosqli"
                     and not method.safe_controls
                     and benchmark.id in method.supported_targets
@@ -349,6 +390,8 @@ class MethodRegistry:
                 and (
                     method.tool == "nosqli"
                     and method.safe_controls
+                    or benchmark.id == "juice-shop"
+                    and method.id in measured_juice_methods
                     or benchmark.id == "nosqli-sast-matrix"
                     and method.id in CURATED_SCENARIOS["nosqli-sast-matrix"]
                     or method.tool == "semgrep"

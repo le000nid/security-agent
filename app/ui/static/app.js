@@ -130,15 +130,17 @@ function selectedCount() {
   $("selected-method-count").textContent = "Выбрано методов: " + selectedMethods.size;
 }
 function methodControl(method, disabled) {
-  const label = node("label", undefined, "method-choice");
+  const card = node("div", undefined, "method-choice");
   const input = node("input"); input.type = "checkbox"; input.value = method.id;
+  input.setAttribute("aria-label", method.name_ru);
   input.disabled = disabled; input.checked = selectedMethods.has(method.id);
   input.onchange = () => { if (input.checked) selectedMethods.add(method.id); else selectedMethods.delete(method.id); selectedCount(); };
   const text = node("span", method.name_ru);
   const reason = node("small", disabled ? methodAvailability(method) : "Доступен · " + method.analysis_type.toUpperCase());
   const details = node("details", undefined, "method-explanation");
-  details.append(node("summary", "Что проверяется"), node("p", method.description_ru), node("p", method.applicability));
-  label.append(input, text, reason, details); return label;
+  details.append(node("summary", "Что проверяется"), node("p", method.description_ru), node("p", method.applicability), node("p", "Инструмент: " + method.implementation + " · Статус: " + method.detector_status + " · Уверенность: " + method.confidence), node("p", "Технологии: " + (method.supported_technologies.join(", ") || "не ограничены") + " · Параметры: " + (method.parameters.length ? "см. определение" : "нет")), node("p", "Критерий: " + method.confirmation_criterion), node("p", "Положительный контроль: " + (method.positive_targets.length ? "есть" : "нет") + " · Отрицательный контроль: " + (method.negative_control_targets.length ? "есть" : "нет")));
+  if (method.source_author || method.source_commit) details.append(node("p", "Источник: " + (method.source_author || "не указан") + (method.source_commit ? " · " + method.source_commit : "")));
+  card.append(input, text, reason, details); return card;
 }
 function methodAvailability(method) {
   const stand = benchmarks.find(b => b.id === method.required_stand);
@@ -155,7 +157,7 @@ async function loadMethods() {
   selectedMethods = new Set(available.map(m => m.id));
   $("available-count").textContent = available.length + " применимых HTTP-проверок · без ИИ по умолчанию";
   $("scan-all").disabled = !available.length;
-  const categories = [...new Set(available.map(m => m.category))].sort();
+  const categories = [...new Set(methods.map(m => m.category))].sort();
   const previous = $("method-category").value;
   $("method-category").replaceChildren(Object.assign(node("option", "Все категории"), {value:""}));
   for (const category of categories) $("method-category").append(Object.assign(node("option", categoryName(category)), {value:category}));
@@ -166,23 +168,26 @@ function renderMethodPicker() {
   const openCategories = new Set([...document.querySelectorAll(".method-category-group[open]")].map(group => group.dataset.category));
   const search = $("method-search").value.trim().toLocaleLowerCase("ru");
   const selectedCategory = $("method-category").value;
-  const available = methods.filter(m => m.availability === "available" && (!selectedCategory || m.category === selectedCategory) && (!search || (m.name_ru + " " + m.description_ru + " " + categoryName(m.category)).toLocaleLowerCase("ru").includes(search)));
+  const analysisType = $("method-type").value;
+  const visible = methods.filter(m => (!selectedCategory || m.category === selectedCategory) && (!analysisType || m.analysis_type === analysisType) && (!search || (m.name_ru + " " + m.description_ru + " " + categoryName(m.category)).toLocaleLowerCase("ru").includes(search)));
   $("method-list").replaceChildren();
-  for (const category of [...new Set(available.map(m => m.category))].sort()) {
+  for (const category of [...new Set(visible.map(m => m.category))].sort()) {
     const group = node("details", undefined, "method-category-group");
     group.dataset.category = category;
     group.open = openCategories.has(category);
-    const groupMethods = available.filter(m => m.category === category);
+    const categoryMethods = visible.filter(m => m.category === category);
+    const groupMethods = categoryMethods.filter(m => m.availability === "available");
     const select = node("button", "Выбрать категорию"); select.type = "button";
     select.onclick = () => { groupMethods.forEach(m => selectedMethods.add(m.id)); renderMethodPicker(); };
-    group.append(node("summary", categoryName(category) + " · " + groupMethods.length + " " + plural(groupMethods.length, "метод", "метода", "методов")), select);
-    for (const method of available.filter(m => m.category === category)) group.append(methodControl(method, false));
+    group.append(node("summary", categoryName(category) + " · " + categoryMethods.length + " " + plural(categoryMethods.length, "метод", "метода", "методов") + " (доступно " + groupMethods.length + ")"), select);
+    for (const method of categoryMethods) group.append(methodControl(method, method.availability !== "available"));
     $("method-list").append(group);
   }
   selectedCount();
 }
 $("method-search").oninput = renderMethodPicker;
 $("method-category").onchange = renderMethodPicker;
+$("method-type").onchange = renderMethodPicker;
 function llmControls() {
   const enabled = $("llm").checked;
   $("orchestration").querySelector('[value="agent"]').disabled = !enabled;

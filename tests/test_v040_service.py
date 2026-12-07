@@ -82,6 +82,7 @@ def test_builtin_registry():
         "sast-lfi-variants",
         "sast-rfi-variants",
         "file-exposure",
+        "sast-untrusted-input",
     }
     assert registry.trusted_hosts() == {
         "juice-shop",
