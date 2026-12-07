@@ -23,7 +23,7 @@ def fake_checks(monkeypatch):
     return calls
 
 
-def test_all_seven_checks_are_recorded(tmp_path, fake_checks):
+def test_all_checks_are_recorded(tmp_path, fake_checks):
     report = runner.run_all(tmp_path, tmp_path / "output")
     assert report["status"] == "passed"
     assert set(report["checks"]) == {
@@ -31,6 +31,7 @@ def test_all_seven_checks_are_recorded(tmp_path, fake_checks):
         "sast-secrets",
         "sast-sqli-hardening",
         "sast-sqli-variants",
+        "sast-untrusted-input",
         "sast-lfi-variants",
         "sast-rfi-variants",
         "scanner-contract",
@@ -57,7 +58,7 @@ def test_failure_is_saved_and_other_checks_continue(
     (output / "summary.json").write_text('{"status":"passed"}')
     report = runner.run_all(tmp_path, output)
     assert report["status"] == "failed"
-    assert len(report["checks"]) == 7
+    assert len(report["checks"]) == 8
     assert any(check["status"] == "passed" for check in report["checks"].values())
     assert any(
         check.get("error") == "injected acceptance failure"

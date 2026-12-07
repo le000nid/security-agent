@@ -92,6 +92,29 @@ python -m app.main benchmarks list
   credentials и пользовательские секреты стенд не читает.
 - MongoDB не публикуется на host и доступна API только через внутреннюю Docker network.
 
+## Офлайн-практикумы
+
+Поведенческие задания с синтетическими данными запускаются без Docker, сети и LLM.
+При первом запуске в WSL или Linux создайте окружение в корне репозитория и установите зависимости.
+
+~~~bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+~~~
+
+Запускайте практикумы через Python из этого окружения.
+
+~~~bash
+./.venv/bin/python -m app.main benchmarks check access-control
+./.venv/bin/python -m app.main benchmarks check browser-policy
+~~~
+
+В отчёте каждый сценарий показывает ожидаемый и фактический результат.
+Флаг `--save` сохраняет отчёт в истории Web UI. Там можно сравнить два
+результата одного практикума или два сканирования одной области.
+В [описании учебных проверок](docs/BENCHMARKS.md) есть полный список практикумов
+и демонстрация сравнения «До / После».
+
 ## Быстрый старт в Windows
 
 Требования: Windows 10/11, Docker Desktop с Linux containers, PowerShell 5.1 или 7,

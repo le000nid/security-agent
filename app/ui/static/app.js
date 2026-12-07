@@ -33,6 +33,9 @@ const errors = {
   scan_already_running:"Анализ уже выполняется. Дождитесь завершения.",
   run_not_found:"Сохранённый запуск не найден. Сначала выполните анализ.",
   run_unreadable:"Не удалось прочитать результаты запуска.",
+  same_run_comparison:"Выберите два разных запуска.",
+  run_scope_mismatch:"Выберите запуски одного практикума или сканирования с одинаковой областью и режимом.",
+  run_comparison_incomplete:"Для сравнения оба запуска должны завершить все этапы сканирования.",
   finding_not_found:"Эта находка отсутствует в выбранном запуске.",
   invalid_run_id:"Некорректный идентификатор запуска.",
   job_not_found:"Задача недоступна после перезапуска. Проверьте историю сохранённых запусков.",
@@ -173,20 +176,112 @@ async function pollJob(id) {
     refreshChatRuns().catch(fail);
   } catch (error) { sessionStorage.removeItem("activeJob"); $("start").disabled = false; fail(error); }
 }
+function historyRunType(run) {
+  return run.kind === "exercise" ? "Практикум" : (run.mode || "—").toUpperCase();
+}
+function historyRunValue(run) {
+  return (run.kind === "exercise" ? "exercise/" : "scan/") + run.run_id;
+}
 async function refreshRuns() {
-  const runs = await api("/api/runs"); $("run-list").replaceChildren();
-  if (!runs.length) { $("run-list").append(node("p", "Сохранённых запусков пока нет. Начните со сканирования.")); return; }
+  const [scans, exercises] = await Promise.all([api("/api/runs"), api("/api/exercises/runs")]);
+  const runs = [...scans, ...exercises].sort((a, b) => b.run_id.slice(0, 16).localeCompare(a.run_id.slice(0, 16)));
+  $("run-list").replaceChildren();
+  const completed = runs.filter(run => ["completed", "completed_with_warnings"].includes(run.status));
+  $("compare-runs").hidden = completed.length < 2;
+  const latest = completed[0];
+  const previous = latest && completed.find((run, index) => index > 0 &&
+    run.kind === latest.kind && run.mode === latest.mode && run.benchmark_id === latest.benchmark_id);
+  for (const [id, defaultRun] of [["compare-before", previous || completed[1]], ["compare-after", latest]]) {
+    const select = $(id), priorValue = select.value;
+    select.replaceChildren();
+    for (const run of completed) {
+      const title = run.benchmark_name || "Прямой запуск";
+      const label = title + " · " + historyRunType(run) + (run.reference ? " · эталон «До»" : "") + " · " + run.run_id;
+      const option = node("option", label);
+      option.value = historyRunValue(run); select.append(option);
+    }
+    if (completed.some(run => historyRunValue(run) === priorValue)) select.value = priorValue;
+    else if (defaultRun) select.value = historyRunValue(defaultRun);
+  }
+  $("compare-result").replaceChildren();
+  if (!runs.length) { $("run-list").append(node("p", "Сохранённых запусков пока нет.")); return; }
   for (const run of runs) {
     const card = node("article", undefined, "card");
     card.append(node("h2", run.benchmark_name || "Прямой запуск (старый формат)"),
-      node("p", run.run_id, "muted"),
-      node("p", status(run.status) + " · находок: " + run.total + " · " + (run.mode || "—").toUpperCase() + " / " + orchestration(run.orchestration)),
-      node("p", counts(run.by_severity)));
-    const open = node("button", "Открыть запуск"); open.onclick = () => openRun(run.run_id).catch(fail);
+      node("p", run.run_id, "muted"));
+    const open = node("button", "Открыть запуск");
+    if (run.kind === "exercise") {
+      const passed = run.case_count - run.total;
+      card.append(node("p", (run.reference ? "Эталон «До»" : "Офлайн-практикум") + " · пройдено " + passed + " из " + run.case_count));
+      open.onclick = () => openExercise(run.run_id).catch(fail);
+    } else {
+      card.append(node("p", status(run.status) + " · находок: " + run.total + " · " + historyRunType(run) + " / " + orchestration(run.orchestration)),
+        node("p", counts(run.by_severity)));
+      open.onclick = () => openRun(run.run_id).catch(fail);
+    }
     card.append(open); $("run-list").append(card);
   }
 }
+async function openExercise(id) {
+  const run = await api("/api/exercises/runs/" + encodeURIComponent(id));
+  $("exercise-title").textContent = run.benchmark_name;
+  $("exercise-meta").textContent = (run.reference ? "Эталон «До» · " : "") + id;
+  const cases = $("exercise-cases");
+  cases.replaceChildren();
+  for (const item of run.cases) {
+    const detail = node("details");
+    detail.open = !item.passed;
+    detail.append(node("summary", item.id + (item.passed ? " · пройдено" : " · расхождение")),
+      node("h3", "Ожидалось"), node("pre", JSON.stringify(item.expected, null, 2)),
+      node("h3", "Получено"), node("pre", JSON.stringify(item.observed, null, 2)));
+    cases.append(detail);
+  }
+  show("exercise-detail");
+}
 $("refresh-runs").onclick = () => refreshRuns().catch(fail);
+$("exercise-back").onclick = () => show("runs");
+$("compare-runs").onsubmit = async event => {
+  event.preventDefault();
+  const before = $("compare-before").value, after = $("compare-after").value;
+  const [beforeType, beforeId] = before.split("/"), [afterType, afterId] = after.split("/");
+  const output = $("compare-result");
+  if (beforeType !== afterType) {
+    output.textContent = "Выберите два сканирования или два результата одного практикума.";
+    return;
+  }
+  const button = event.currentTarget.querySelector("button");
+  const query = new URLSearchParams({before: beforeId, after: afterId});
+  const route = beforeType === "exercise" ? "/api/exercises/runs/compare" : "/api/runs/compare";
+  button.disabled = true;
+  output.textContent = "Сравнение запусков…";
+  try {
+    const diff = await api(route + "?" + query);
+    if ($("compare-before").value !== before || $("compare-after").value !== after) return;
+    output.replaceChildren();
+    const groups = diff.kind === "exercise"
+      ? [["fixed", "Стали проходить"], ["regressions", "Перестали проходить"], ["remaining", "Ошибки остались"], ["passing", "Проходят в обоих запусках"], ["introduced", "Добавлены в набор"], ["retired", "Убраны из набора"]]
+      : [["removed", "Исчезли из отчёта"], ["persisting", "Присутствуют в обоих отчётах"], ["added", "Появились"]];
+    for (const [key, label] of groups) {
+      const section = node("details"), items = diff[key], list = node("ul");
+      section.append(node("summary", label + " · " + items.length));
+      for (const item of items) {
+        const description = typeof item === "string" ? item : item.title + " · " + (item.location || "без указания места");
+        list.append(node("li", description));
+      }
+      if (items.length) section.append(list);
+      output.append(section);
+    }
+  } catch (error) {
+    if ($("compare-before").value === before && $("compare-after").value === after) {
+      output.textContent = error.message;
+    }
+  } finally {
+    button.disabled = false;
+  }
+};
+for (const id of ["compare-before", "compare-after"]) {
+  $(id).onchange = () => $("compare-result").replaceChildren();
+}
 function renderComponents(el, run) {
   const components = run.llm_components;
   el.append(node("h3", "Компоненты ИИ"));

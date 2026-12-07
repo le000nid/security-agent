@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
 from pathlib import Path
 from typing import Annotated
 
@@ -136,6 +137,54 @@ class RunRepository:
             key=lambda f: (SEVERITY_ORDER.index(f["severity"]), f["id"]),
         )
 
+    def compare(self, before_id: str, after_id: str) -> dict:
+        if before_id == after_id:
+            raise ValueError("same_run_comparison")
+        before, after = self.summary(before_id), self.summary(after_id)
+        scope_fields = ("benchmark_id", "mode", "source_path", "target_url")
+        if any(before.get(field) != after.get(field) for field in scope_fields) or (
+            (before.get("nosqli_profiles") or [])
+            != (after.get("nosqli_profiles") or [])
+        ):
+            raise ValueError("run_scope_mismatch")
+        mode = before.get("mode")
+        if mode not in ("sast", "dast", "full"):
+            raise ValueError("run_scope_mismatch")
+        required_stages = ("sast", "dast") if mode == "full" else (mode,)
+        for summary in (before, after):
+            stages = summary.get("stages")
+            if summary.get("status") not in {
+                "completed",
+                "completed_with_warnings",
+            } or (
+                stages is not None
+                and (
+                    not isinstance(stages, dict)
+                    or any(
+                        stages.get(stage) != "completed" for stage in required_stages
+                    )
+                )
+            ):
+                raise ValueError("run_comparison_incomplete")
+
+        left = _group_findings(self.findings(before_id))
+        right = _group_findings(self.findings(after_id))
+        result = {
+            "before": before_id,
+            "after": after_id,
+            "added": [],
+            "removed": [],
+            "persisting": [],
+        }
+        for key in sorted(left.keys() | right.keys()):
+            old = left.get(key, [])
+            new = right.get(key, [])
+            shared = min(len(old), len(new))
+            result["persisting"].extend(new[:shared])
+            result["added"].extend(new[shared:])
+            result["removed"].extend(old[shared:])
+        return result
+
     def detail(self, run_id: str) -> dict:
         data = self.summary(run_id)
         for key, filename in (
@@ -148,3 +197,15 @@ class RunRepository:
                 data[key] = None
         data["artifacts"] = sorted(REPORT_FILES)
         return data
+
+
+def _group_findings(findings: list[dict]) -> dict[tuple[str, ...], list[dict]]:
+    fields = ("source", "tool", "title", "category", "location")
+    groups = defaultdict(list)
+    for finding in findings:
+        stable_id = finding["id"] if finding["tool"] == "semgrep" else ""
+        key = (*[finding[field] for field in fields], stable_id)
+        groups[key].append(
+            {field: finding[field] for field in (*fields, "id", "severity")}
+        )
+    return groups

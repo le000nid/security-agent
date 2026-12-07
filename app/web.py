@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from app import __version__
 from app.benchmarks import BenchmarkId, Mode
 from app.chat import ChatController, ChatLLM, ChatRequest, ScanConfirmation
+from app.exercise_runs import compare_exercises
 from app.jobs import JobManager
 from app.repository import RunRepository
 from app.service import RunRequest, RunService
@@ -40,6 +41,9 @@ ERRORS = {
     "agent_requires_llm",
     "run_not_found",
     "invalid_run_id",
+    "same_run_comparison",
+    "run_scope_mismatch",
+    "run_comparison_incomplete",
     "run_unreadable",
     "invalid_report_file",
     "job_not_found",
@@ -71,6 +75,7 @@ def create_app(
     )
     service = service or RunService(runs_dir)
     repository = RunRepository(runs_dir)
+    exercises = RunRepository(runs_dir / "exercises")
     jobs = JobManager(service)
     llm = llm or ChatLLM()
     chat = ChatController(service.benchmarks, repository, jobs, llm)
@@ -164,6 +169,32 @@ def create_app(
     @app.get("/api/runs")
     def runs():
         return repository.list()
+
+    @app.get("/api/runs/compare")
+    def compare_runs(before: str, after: str):
+        return repository.compare(before, after)
+
+    @app.get("/api/exercises/runs")
+    def exercise_runs():
+        fields = (
+            "run_id",
+            "benchmark_id",
+            "benchmark_name",
+            "kind",
+            "status",
+            "case_count",
+            "total",
+            "reference",
+        )
+        return [{field: run.get(field) for field in fields} for run in exercises.list()]
+
+    @app.get("/api/exercises/runs/compare")
+    def exercise_comparison(before: str, after: str):
+        return compare_exercises(exercises, before, after)
+
+    @app.get("/api/exercises/runs/{run_id}")
+    def exercise_detail(run_id: str):
+        return exercises.summary(run_id)
 
     @app.get("/api/runs/{run_id}")
     def detail(run_id: str):
