@@ -30,7 +30,20 @@
   <section id="progress" class="card" hidden><h2>Ход анализа</h2><p id="job-status" aria-live="polite"></p><ol id="events"></ol><button id="open-result" hidden>Открыть результаты</button></section>
 </section>
 <section id="benchmarks" class="view" hidden><p class="eyebrow">ЦЕЛИ / 02</p><h1>Учебные стенды</h1><p>Ожидаемые находки проверяют покрытие учебных примеров, а не точность обнаружения уязвимостей в реальных продуктах.</p><div id="benchmark-cards" class="cards"></div></section>
-<section id="runs" class="view" hidden><p class="eyebrow">РЕЗУЛЬТАТЫ / 03</p><h1>История запусков</h1><button id="refresh-runs">Обновить историю</button><div id="run-list" class="cards"></div></section>
+<section id="runs" class="view" hidden><p class="eyebrow">РЕЗУЛЬТАТЫ / 03</p><h1>История запусков</h1><button id="refresh-runs">Обновить историю</button><form id="compare-runs" class="card" hidden>
+    <h2>Сравнить запуски</h2>
+    <label>До<select id="compare-before" required></select></label>
+    <label>После<select id="compare-after" required></select></label>
+    <button type="submit">Сравнить</button>
+    <div id="compare-result" aria-live="polite"></div>
+  </form>
+  <div id="run-list" class="cards"></div></section>
+<section id="exercise-detail" class="view" hidden>
+  <h1 id="exercise-title">Результаты практикума</h1>
+  <button id="exercise-back">К истории запусков</button>
+  <p id="exercise-meta" class="muted"></p>
+  <div id="exercise-cases" class="card"></div>
+</section>
 <section id="detail" class="view" hidden><p class="eyebrow">РЕЗУЛЬТАТЫ</p><h1 id="run-title">Результаты запуска</h1><button id="discuss-run">Обсудить этот запуск</button><div id="run-meta" class="card"></div><div id="brief" class="card"></div><div id="downloads" class="actions"></div>
   <h2>Найденные проблемы</h2><div class="filters"><label>Серьёзность<select id="severity"><option value="">Все уровни</option><option value="critical">CRITICAL</option><option value="high">HIGH</option><option value="medium">MEDIUM</option><option value="low">LOW</option><option value="info">INFO</option><option value="unknown">UNKNOWN</option></select></label><label>Источник<select id="source"><option value="">SAST + DAST</option><option>SAST</option><option>DAST</option></select></label><label>Категория<select id="category"><option value="">Все категории</option></select></label></div>
   <div class="table-wrap"><table><thead><tr><th>Серьёзность</th><th>Находка</th><th>Источник / инструмент</th><th>Категория</th><th>Расположение</th></tr></thead><tbody id="findings"></tbody></table></div><p id="finding-count"></p>

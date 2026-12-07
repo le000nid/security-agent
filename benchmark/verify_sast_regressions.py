@@ -4,6 +4,7 @@ import argparse
 import json
 import time
 from collections import Counter
+from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -18,6 +19,7 @@ from benchmark import (
     verify_sqli_variants,
 )
 from benchmark.annotated_scan import fixture_name
+from benchmark.annotated_scan import verify as verify_annotated
 from benchmark.evaluator import evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +43,11 @@ SUITES = (
     ("sast-secrets", 12, verify_secrets.verify),
     ("sast-sqli-hardening", 6, verify_sqli_hardening.verify),
     ("sast-sqli-variants", 14, verify_sqli_variants.verify),
+    (
+        "sast-untrusted-input",
+        4,
+        partial(verify_annotated, files={"benign-python.py", "vulnerable-python.py"}),
+    ),
     ("sast-lfi-variants", 14, verify_lfi_variants.verify),
     ("sast-rfi-variants", 14, verify_rfi_variants.verify),
 )

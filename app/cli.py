@@ -36,9 +36,25 @@ def run(argv: list[str]) -> int:
     latest.add_argument("--runs-dir", type=Path, default=Path("runs"))
     benchmarks = sub.add_parser("benchmarks")
     benchmarks.add_argument(
-        "operation", choices=("list", "show"), default="list", nargs="?"
+        "operation",
+        choices=("list", "show", "check", "starter"),
+        default="list",
+        nargs="?",
     )
     benchmarks.add_argument("benchmark_id", nargs="?")
+    benchmarks.add_argument(
+        "--save", action="store_true", help="Save an offline exercise to run history"
+    )
+    benchmark_input = benchmarks.add_mutually_exclusive_group()
+    benchmark_input.add_argument(
+        "--reference",
+        action="store_true",
+        help="Use the access-control teaching snapshot",
+    )
+    benchmark_input.add_argument(
+        "--solution", type=Path, help="Evaluate a local exercise solution JSON"
+    )
+    benchmarks.add_argument("--runs-dir", type=Path, default=Path("runs"))
     ui = sub.add_parser("ui")
     ui.add_argument(
         "--host", choices=("127.0.0.1", "localhost", "0.0.0.0"), default="127.0.0.1"
@@ -48,6 +64,93 @@ def run(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     load_dotenv()
     if args.command == "benchmarks":
+        if args.operation == "starter":
+            if (
+                args.benchmark_id not in {"access-control", "file-safety"}
+                or args.reference
+                or args.solution
+                or args.save
+            ):
+                benchmarks.error(
+                    "select an exercise starter: access-control, file-safety"
+                )
+            from benchmark import access_control, file_safety
+
+            exercise = (
+                access_control if args.benchmark_id == "access-control" else file_safety
+            )
+            print(exercise.starter_json())
+            return 0
+        if args.operation == "check":
+            from app.exercise_runs import save_exercise
+            from benchmark import (
+                access_control,
+                browser_policy,
+                file_safety,
+                input_policy,
+                request_policy,
+            )
+            from benchmark.offline import print_report
+
+            exercises = {
+                "access-control": (
+                    "Доступ к заказам и профилю",
+                    access_control.evaluate_access_control,
+                ),
+                "browser-policy": (
+                    "CORS и защита от встраивания",
+                    browser_policy.evaluate_browser_policy,
+                ),
+                "file-safety": (
+                    "Безопасная работа с файлами",
+                    file_safety.evaluate_file_safety,
+                ),
+                "input-policy": (
+                    "Валидация входных данных и HTML",
+                    input_policy.evaluate_input_policy,
+                ),
+                "request-policy": (
+                    "Подписи и лимиты запросов",
+                    request_policy.evaluate_request_policy,
+                ),
+            }
+            if args.benchmark_id not in exercises:
+                benchmarks.error("select an offline exercise: " + ", ".join(exercises))
+            if args.reference and args.benchmark_id != "access-control":
+                benchmarks.error("--reference is available only for access-control")
+            name, evaluate = exercises[args.benchmark_id]
+            if args.solution:
+                graders = {
+                    "access-control": access_control.evaluate_solution,
+                    "file-safety": file_safety.evaluate_solution,
+                }
+                if args.benchmark_id not in graders:
+                    benchmarks.error(
+                        "--solution is available for access-control and file-safety"
+                    )
+                try:
+                    report = graders[args.benchmark_id](args.solution)
+                except OSError:
+                    benchmarks.error("cannot read the solution file")
+                except (ValueError, RecursionError):
+                    benchmarks.error(
+                        "invalid solution JSON; check the starter fields and types"
+                    )
+            elif args.reference:
+                report = access_control.evaluate_access_control(reference=True)
+            else:
+                report = evaluate()
+            if args.save:
+                try:
+                    report["run_id"] = save_exercise(args.runs_dir, name, report)
+                except OSError:
+                    print(
+                        "Cannot save the exercise result; check the runs directory permissions"
+                    )
+                    return 6
+            return print_report(report)
+        if args.reference or args.solution or args.save:
+            benchmarks.error("exercise options require the check operation")
         try:
             registry = BenchmarkRegistry.load()
             entries = (

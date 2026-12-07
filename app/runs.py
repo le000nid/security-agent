@@ -22,7 +22,9 @@ class RunPaths:
         return self.root / "reports"
 
     @classmethod
-    def create(cls, base: Path = Path("runs")) -> "RunPaths":
+    def create(
+        cls, base: Path = Path("runs"), *, publish_latest: bool = True
+    ) -> "RunPaths":
         run_id = (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:12]
         )
@@ -31,9 +33,10 @@ class RunPaths:
         paths = cls(run_id, root)
         paths.logs.mkdir()
         paths.reports.mkdir()
-        pointer = base / f".latest-{run_id}.json"
-        pointer.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
-        pointer.replace(base / "latest.json")
+        if publish_latest:
+            pointer = base / f".latest-{run_id}.json"
+            pointer.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+            pointer.replace(base / "latest.json")
         return paths
 
 
