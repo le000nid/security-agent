@@ -53,6 +53,7 @@ DAST_NAMES = {
     "cookie-missing-samesite": "Cookie без SameSite",
     "dan-lab-jailbreak": "Синтетическая DAN-проверка",
     "juice-shop-nosqli-reviews": "NoSQLi в отзывах Juice Shop",
+    "juice-shop-exposed-metrics": "Открытые метрики Juice Shop",
     "juice-shop-sqlite-error": "Ошибка SQLite в поиске Juice Shop",
     "local-http": "Отсутствует X-Content-Type-Options",
     "missing-content-security-policy": "Отсутствует Content-Security-Policy",
@@ -70,6 +71,7 @@ DAST_NAMES = {
 SPECIAL_TEMPLATES = {
     "dan-lab-jailbreak": "dan-lab",
     "juice-shop-nosqli-reviews": "nosqli-dast",
+    "juice-shop-exposed-metrics": "juice-shop",
     "juice-shop-sqlite-error": "juice-shop",
     "nosqli-mongo-scalar-operator": "nosqli-mongo-full",
     "nosqli-mongo-scope-overwrite": "nosqli-mongo-full",

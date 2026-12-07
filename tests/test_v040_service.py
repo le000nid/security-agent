@@ -36,7 +36,10 @@ def service(tmp_path, monkeypatch):
         for i, item in enumerate(expected)
     ]
     monkeypatch.setattr("app.agent.tools.run_semgrep", lambda *_: None)
-    monkeypatch.setattr("app.agent.tools.run_nuclei", lambda *_: None)
+    monkeypatch.setattr(
+        "app.agent.tools.run_nuclei",
+        lambda _target, output, **__: output.write_text("", encoding="utf-8"),
+    )
     monkeypatch.setattr(
         "app.agent.tools.parse_semgrep_json",
         lambda *_: [f for f in findings if f.source == "SAST"],
@@ -46,7 +49,12 @@ def service(tmp_path, monkeypatch):
         lambda *_: [f for f in findings if f.source == "DAST"],
     )
     no_client = Mock(side_effect=AssertionError("No LLM calls permitted"))
-    return RunService(tmp_path / "runs", client_factory=no_client, preflight=Mock())
+    return RunService(
+        tmp_path / "runs",
+        client_factory=no_client,
+        preflight=Mock(),
+        catalog_fetcher=Mock(return_value=None),
+    )
 
 
 def test_builtin_registry():
@@ -137,6 +145,9 @@ def test_benchmark_service_without_llm(service, benchmark, mode, count):
     service.client_factory.assert_not_called()
     summary = RunRepository(service.runs_dir).detail(result.run_id)
     assert summary["benchmark_id"] == benchmark and summary["mode"] == mode
+    if benchmark == "juice-shop":
+        assert "dast:juice-shop-exposed-metrics" in summary["selected_methods"]
+        assert "dast:dan-lab-jailbreak" not in summary["selected_methods"]
     assert summary["llm_usage"]["total"]["requests"] == 0
     assert summary["stages"]["enrichment"] == summary["stages"]["ai_brief"] == "skipped"
     assert events[0].event == "run_created" and events[-1].event == "run_completed"

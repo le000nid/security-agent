@@ -106,6 +106,7 @@ class AgentState(BaseModel):
     selected_methods: list[str] = Field(default_factory=list)
     method_results: list[dict] = Field(default_factory=list)
     benchmark_expected: str | None = None
+    benchmark_snapshot: dict | None = None
     same_application: bool = False
     llm_enabled: bool = False
     goal: str = "Analyze application security"

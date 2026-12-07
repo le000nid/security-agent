@@ -21,13 +21,19 @@ from scripts import lab_manager
 
 def test_catalog_has_reviewed_methods_and_target_applicability():
     registry = MethodRegistry.load()
-    assert len(registry.list()) == 54
+    assert len(registry.list()) == 55
     assert registry.get("sast:python-request-file-read").safe_controls
     assert not registry.get("sast:python-debug-enabled").safe_controls
     target = BenchmarkRegistry.load().get("juice-shop")
     juice = [m.ui_metadata(target, "dast") for m in registry.list()]
     assert (
         next(m for m in juice if m["id"] == "dast:juice-shop-sqlite-error")[
+            "availability"
+        ]
+        == "available"
+    )
+    assert (
+        next(m for m in juice if m["id"] == "dast:juice-shop-exposed-metrics")[
             "availability"
         ]
         == "available"
@@ -116,9 +122,12 @@ def test_api_exposes_catalog_and_rejects_empty_selection(tmp_path):
     app = create_app(runs_dir=tmp_path / "runs")
     client = TestClient(app, base_url="http://127.0.0.1")
     page = client.get("/")
-    assert 'id="demo-start"' in page.text
-    assert 'id="single-open"' in page.text
+    assert 'id="scan-all"' in page.text
+    assert 'id="configure"' in page.text
+    assert 'id="demo-start"' not in page.text
     assert 'id="method-progress"' in page.text
+    assert 'id="scan-progress"' in page.text
+    assert 'id="benchmark-result"' in page.text
     methods = client.get("/api/methods?benchmark_id=juice-shop&mode=dast").json()
     assert any(m["availability"] == "available" for m in methods)
     assert any(m["availability"] == "requires_source" for m in methods)
@@ -254,6 +263,33 @@ def test_web_job_ensures_and_releases_registered_lab(tmp_path):
     assert finished.duration_ms is not None
     labs.ensure.assert_called_once_with("ssrf-lab")
     labs.release.assert_called_once_with("ssrf-lab", "session-1")
+
+
+def test_juice_shop_web_job_uses_existing_primary_service(tmp_path):
+    benchmark = BenchmarkRegistry.load().get("juice-shop")
+    service = Mock(runs_dir=tmp_path)
+    service.resolve.return_value = (benchmark, "dast", benchmark.target_url, None)
+    service.run.return_value = RunResult(
+        run_id="run-juice",
+        status="completed",
+        reports_path="x",
+        findings_count=0,
+        counts={},
+        exit_code=0,
+        summary={},
+    )
+    labs = Mock()
+    jobs = JobManager(service, labs)
+    job = jobs.start(RunRequest(benchmark_id="juice-shop", mode="dast"))
+    deadline = time.monotonic() + 2
+    while (
+        jobs.get(job.job_id).status in {"queued", "running"}
+        and time.monotonic() < deadline
+    ):
+        time.sleep(0.01)
+    assert jobs.get(job.job_id).status == "completed"
+    labs.ensure.assert_not_called()
+    labs.release.assert_not_called()
 
 
 def test_web_job_warns_if_lab_stop_fails(tmp_path):

@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
+import httpx
 from pydantic import BaseModel, ConfigDict
 
 from app.agent.loop import run_agent, run_deterministic
@@ -13,6 +14,7 @@ from app.agent.tools import ToolRegistry
 from app.benchmarks import Benchmark, BenchmarkId, BenchmarkRegistry, Mode
 from app.config import ReportLanguage, ReportTone, Settings
 from app.events import Observer, RunEvent, emit
+from app.juice_benchmark import fetch_live_catalog
 from app.llm import OpenAICompatibleClient
 from app.methods import MethodId, MethodRegistry
 from app.preflight import check_target_reachable
@@ -55,12 +57,14 @@ class RunService:
         client_factory=None,
         planner_factory=None,
         preflight=None,
+        catalog_fetcher=None,
     ):
         self.runs_dir = runs_dir
         self.benchmarks = registry or BenchmarkRegistry.load()
         self.client_factory = client_factory or OpenAICompatibleClient
         self.planner_factory = planner_factory or Planner
         self.preflight = preflight or check_target_reachable
+        self.catalog_fetcher = catalog_fetcher or fetch_live_catalog
         self._methods: MethodRegistry | None = None
 
     @property
@@ -116,6 +120,13 @@ class RunService:
             overrides["llm_report_language"] = request.report_language
         settings = settings.model_copy(update=overrides)
         paths = RunPaths.create(self.runs_dir)
+        selected_methods = request.method_ids or []
+        if benchmark and benchmark.id == "juice-shop" and request.method_ids is None:
+            selected_methods = [
+                method.id
+                for method in self.methods.list()
+                if method.ui_metadata(benchmark, "dast")["availability"] == "available"
+            ]
         state = AgentState(
             run_id=paths.run_id,
             mode=mode,
@@ -132,7 +143,7 @@ class RunService:
                 if benchmark
                 else []
             ),
-            selected_methods=request.method_ids or [],
+            selected_methods=selected_methods,
             same_application=bool(benchmark and mode == "full"),
             llm_enabled=request.llm_enabled,
             benchmark_expected=benchmark.expected_findings if benchmark else None,
@@ -179,6 +190,11 @@ class RunService:
                         message="target_unreachable",
                     ),
                 )
+        if benchmark and benchmark.id == "juice-shop" and state.target_available:
+            try:
+                state.benchmark_snapshot = self.catalog_fetcher(target)
+            except (ValueError, OSError, httpx.HTTPError):
+                state.warnings.append("juice_shop_catalog_unavailable")
         client = None
         if request.llm_enabled:
             try:

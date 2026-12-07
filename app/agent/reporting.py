@@ -5,6 +5,7 @@ from collections import Counter
 
 from app import __version__
 from app.agent.models import AgentState, Status
+from app.juice_benchmark import evaluate_juice_shop
 from app.parser import save_findings
 from app.report import _inline, generate_markdown_report
 from app.resources import config_directory
@@ -132,6 +133,14 @@ def write_reports(
             for name in ("sast", "dast", "enrichment", "ai_brief", "report")
         },
     }
+    if state.benchmark_id == "juice-shop":
+        summary["juice_shop_benchmark"] = evaluate_juice_shop(
+            state.findings,
+            state.selected_methods,
+            state.method_results,
+            scanner_completed=state.dast_status == Status.COMPLETED,
+            live_catalog=state.benchmark_snapshot,
+        )
     if state.benchmark_expected and not state.selected_methods:
         expected = json.loads(
             (config_directory() / "expected" / state.benchmark_expected).read_text(
@@ -196,6 +205,17 @@ def write_reports(
                 for item in state.method_results
             )
         )
+    if "juice_shop_benchmark" in summary:
+        benchmark = summary["juice_shop_benchmark"]
+        scope.append(
+            "Juice Shop challenge catalog: "
+            f"v{benchmark['catalog_version']}; runtime v{benchmark['runtime_version'] or 'unverified'}; "
+            f"available={benchmark['total_available'] if benchmark['runtime_verified'] else 'unverified'}; "
+            f"supported={benchmark['supported'] if benchmark['runtime_verified'] else 'unverified'}; "
+            f"detected={benchmark['detected']}; not detected={benchmark['not_detected']}; "
+            f"unmapped indicators={benchmark['potential_indicators']}. "
+            "Scanner detections do not imply Score Board completion or exploitability."
+        )
     if state.same_application:
         scope.append(
             "SAST and DAST correspond to the same application project in the trusted benchmark registry."
@@ -225,6 +245,30 @@ def write_reports(
             )
     if state.finish_reason:
         lines.extend(["", "Finish: " + _inline(state.finish_reason)])
+    if "juice_shop_benchmark" in summary:
+        benchmark = summary["juice_shop_benchmark"]
+        lines.extend(
+            [
+                "",
+                "## Juice Shop challenge coverage",
+                "",
+                "Only registered detectors are listed here; the full versioned catalog and all challenge statuses are in `summary.json`.",
+                "",
+                "| Challenge ID | Method | Expected evidence | Result | Finding IDs |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        for case in benchmark["cases"]:
+            if not case["method_id"]:
+                continue
+            cells = (
+                case["challenge_id"],
+                case["method_id"],
+                case["expected_evidence"],
+                case["status"],
+                ", ".join(case["finding_ids"]) or "—",
+            )
+            lines.append("| " + " | ".join(_inline(str(cell)) for cell in cells) + " |")
     report.write_text(
         redact(
             report.read_text(encoding="utf-8").replace(

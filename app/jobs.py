@@ -157,7 +157,12 @@ class JobManager:
         release_error = None
         try:
             benchmark, mode, _, _ = self.service.resolve(request)
-            if self.labs and benchmark and mode != "sast":
+            if (
+                self.labs
+                and benchmark
+                and mode != "sast"
+                and benchmark.id != "juice-shop"
+            ):
                 lab_id = benchmark.id
                 session = self.labs.ensure(lab_id)
             result = self.service.run(request, observer=observe)
