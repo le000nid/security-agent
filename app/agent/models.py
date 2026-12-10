@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan
 from app.brief import AIBrief, BriefAttempt
 from app.config import ReportLanguage, ReportTone
 from app.enrichment import EnrichmentStats
@@ -99,6 +100,10 @@ class ToolResult(BaseModel):
 class AgentState(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
     run_id: str
+    strategy: Literal["red", "blue"] = "red"
+    context_run_id: str | None = None
+    context_benchmark: dict | None = None
+    blue_plan: dict | None = None
     mode: Literal["sast", "dast", "full"] | None = None
     benchmark_id: str | None = None
     benchmark_name: str | None = None
@@ -109,7 +114,11 @@ class AgentState(BaseModel):
     benchmark_snapshot: dict | None = None
     same_application: bool = False
     llm_enabled: bool = False
-    goal: str = "Analyze application security"
+    goal: str = DEFAULT_GOAL
+    eligible_methods: list[dict] = Field(default_factory=list)
+    research_plan: ResearchPlan | None = None
+    verification_results: list[dict] = Field(default_factory=list)
+    review_attempted: bool = False
     target_url: str | None = None
     source_path: str | None = None
     target_validated: bool = False

@@ -66,7 +66,11 @@ def test_catalog_has_reviewed_methods_and_target_applicability():
 def test_invalid_selection_fails_before_run(tmp_path, benchmark, mode, ids, error):
     service = RunService(tmp_path / "runs")
     with pytest.raises(ValueError, match=error):
-        service.resolve(RunRequest(benchmark_id=benchmark, mode=mode, method_ids=ids))
+        service.resolve(
+            RunRequest(
+                orchestration="scan", benchmark_id=benchmark, mode=mode, method_ids=ids
+            )
+        )
     assert not service.runs_dir.exists()
 
 
@@ -74,6 +78,7 @@ def test_single_method_on_combined_target_uses_selected_analysis_type(tmp_path):
     service = RunService(tmp_path / "runs")
     _, mode, target, source = service.resolve(
         RunRequest(
+            orchestration="scan",
             benchmark_id="demo-full",
             mode="full",
             method_ids=["sast:python-debug-enabled"],
@@ -111,7 +116,12 @@ def test_full_selection_filters_both_scanners_and_persists_result(
     llm = Mock(side_effect=AssertionError("--no-llm must not call a provider"))
     service = RunService(tmp_path / "runs", preflight=Mock(), client_factory=llm)
     result = service.run(
-        RunRequest(benchmark_id="demo-full", mode="full", method_ids=selected)
+        RunRequest(
+            orchestration="scan",
+            benchmark_id="demo-full",
+            mode="full",
+            method_ids=selected,
+        )
     )
     assert result.status == "completed"
     assert calls == [("sast", ("python-debug-enabled",)), ("dast", ("local-http",))]
@@ -257,7 +267,9 @@ def test_web_job_ensures_and_releases_registered_lab(tmp_path):
     labs = Mock()
     labs.ensure.return_value = "session-1"
     jobs = JobManager(service, labs)
-    job = jobs.start(RunRequest(benchmark_id="ssrf-lab", mode="dast"))
+    job = jobs.start(
+        RunRequest(orchestration="scan", benchmark_id="ssrf-lab", mode="dast")
+    )
     deadline = time.monotonic() + 2
     while (
         jobs.get(job.job_id).status in {"queued", "running"}
@@ -286,7 +298,9 @@ def test_juice_shop_web_job_uses_existing_primary_service(tmp_path):
     )
     labs = Mock()
     jobs = JobManager(service, labs)
-    job = jobs.start(RunRequest(benchmark_id="juice-shop", mode="dast"))
+    job = jobs.start(
+        RunRequest(orchestration="scan", benchmark_id="juice-shop", mode="dast")
+    )
     deadline = time.monotonic() + 2
     while (
         jobs.get(job.job_id).status in {"queued", "running"}
@@ -315,7 +329,9 @@ def test_web_job_warns_if_lab_stop_fails(tmp_path):
     labs.ensure.return_value = "session-2"
     labs.release.side_effect = ValueError("lab_stop_failed")
     jobs = JobManager(service, labs)
-    job = jobs.start(RunRequest(benchmark_id="ssrf-lab", mode="dast"))
+    job = jobs.start(
+        RunRequest(orchestration="scan", benchmark_id="ssrf-lab", mode="dast")
+    )
     deadline = time.monotonic() + 2
     while (
         jobs.get(job.job_id).status in {"queued", "running"}

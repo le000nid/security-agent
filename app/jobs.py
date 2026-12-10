@@ -18,6 +18,7 @@ from app.service import RunRequest, RunResult, RunService
 class Job(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     job_id: str
+    strategy: Literal["red", "blue"] = "red"
     run_id: str | None = None
     selected_methods: list[str] = Field(default_factory=list)
     started_at: float | None = None
@@ -55,7 +56,11 @@ class JobManager:
         with self._lock:
             if self._active is not None:
                 raise ValueError("scan_already_running")
-            job = Job(job_id=uuid4().hex, selected_methods=request.method_ids or [])
+            job = Job(
+                job_id=uuid4().hex,
+                strategy=request.strategy,
+                selected_methods=request.method_ids or [],
+            )
             self._active = job.job_id
             self._jobs[job.job_id] = job
             while len(self._jobs) > 50:
@@ -144,6 +149,8 @@ class JobManager:
             with self._lock:
                 job = self._jobs[job_id]
                 job.run_id = event.run_id
+                if event.event == "plan_ready":
+                    job.selected_methods = event.method_ids
                 job.events.append(event)
                 job.events = job.events[-100:]
 

@@ -142,6 +142,7 @@ def test_failed_or_unselected_method_is_not_a_miss():
     assert result["detected"] == result["not_detected"] == 0
     assert result["errors"] == 1
     assert result["counts"]["unavailable"] == 2
+    assert result["not_checked"] == 2
 
 
 def test_document_mapping_requires_exact_scanner_evidence():

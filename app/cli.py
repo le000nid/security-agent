@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 
 from app import __version__
 from app.agent.planner import Planner
+from app.agent.research_plan import DEFAULT_GOAL
 from app.benchmarks import BenchmarkRegistry
 from app.llm import OpenAICompatibleClient
 from app.preflight import check_target_reachable
@@ -26,6 +27,10 @@ def run(argv: list[str]) -> int:
         command.add_argument("--target-url")
         command.add_argument("--source-path")
         command.add_argument("--method", dest="method_ids", action="append")
+        command.add_argument("--goal", help="Focused agent investigation goal")
+        if name == "agent":
+            command.add_argument("--strategy", choices=("red", "blue"), default="red")
+            command.add_argument("--context-run-id", help="Saved Red run for Blue Team")
         command.add_argument("--no-llm", action="store_true")
         command.add_argument("--include-evidence-in-llm", action="store_true")
         command.add_argument("--runs-dir", type=Path, default=Path("runs"))
@@ -90,13 +95,20 @@ def run(argv: list[str]) -> int:
         )
     logger = configure_logging(args.verbose)
     try:
+        if args.goal and args.command != "agent":
+            raise ValueError("--goal requires agent mode")
         request = RunRequest(
             benchmark_id=args.benchmark,
             mode=args.mode,
             orchestration="agent" if args.command == "agent" else "scan",
+            strategy=args.strategy if args.command == "agent" else "red",
+            context_run_id=args.context_run_id if args.command == "agent" else None,
             target_url=args.target_url,
             source_path=args.source_path,
             method_ids=args.method_ids,
+            research_goal=args.goal or DEFAULT_GOAL
+            if args.command == "agent"
+            else None,
             llm_enabled=not args.no_llm,
             include_evidence_in_llm=args.include_evidence_in_llm,
         )

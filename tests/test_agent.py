@@ -225,6 +225,8 @@ def test_duplicate_scanning_rejected(state, registry):
 
 
 def test_scanner_failure_preserves_other_results(monkeypatch, state, registry):
+    registry.agent_target = state.target_url
+    state.selected_methods = ["dast:server-banner"]
     monkeypatch.setattr(
         "app.agent.tools.run_nuclei", Mock(side_effect=RuntimeError("private secret"))
     )
@@ -410,7 +412,7 @@ def test_new_cli_full_agent(monkeypatch, tmp_path, client, findings):
     client.ensure_model_available.assert_called()
     latest = json.loads(Path("runs/latest.json").read_text())["run_id"]
     summary = json.loads(Path("runs", latest, "reports/summary.json").read_text())
-    assert summary["orchestration"] == "agent" and summary["agent_steps"] == 6
+    assert summary["orchestration"] == "agent" and summary["agent_steps"] == 5
 
 
 def test_new_cli_failed_llm_preflight_saves_status(monkeypatch, tmp_path):

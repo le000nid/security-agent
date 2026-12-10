@@ -34,8 +34,8 @@ ANALYSIS = {
 )
 def test_analysis_is_readonly_and_contextual(web, service, intent):
     client, app, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
-    newer = service.run(RunRequest(benchmark_id="sample-sast"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
+    newer = service.run(RunRequest(orchestration="scan", benchmark_id="sample-sast"))
     original = {p: p.read_bytes() for p in service.runs_dir.rglob("*") if p.is_file()}
     fake = Mock()
     fake.complete_text.return_value = ANALYSIS["answer"]
@@ -69,7 +69,7 @@ def test_analysis_is_readonly_and_contextual(web, service, intent):
 
 def test_analyst_references_are_application_owned(web, service):
     client, _, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     fake = Mock()
     fake.complete_text.return_value = ANALYSIS["answer"]
     llm.client, llm.connectivity = fake, "available"
@@ -108,7 +108,7 @@ def test_connectivity_classification(web, service, kind, error, health, role):
     llm.client, llm.connectivity = fake, "available"
     payload = {"message": "Which local targets?"}
     if role == "chat_analysis":
-        run = service.run(RunRequest(benchmark_id="demo-full"))
+        run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
         payload = {"run_id": run.run_id, "action": {"intent": "ANALYZE_RUN"}}
     result = client.post("/api/chat", json=payload)
     if role == "chat_analysis" and kind == "response_truncated":
@@ -199,7 +199,7 @@ def test_proposal_expiry_and_forbidden_fields(web):
 
 def test_bad_context_rejected_before_provider_and_legacy_supported(web, service):
     client, app, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     for payload in [
         {"run_id": "../secret"},
         {"run_id": "20200101T000000Z-000000000000"},
@@ -224,8 +224,8 @@ def test_bad_context_rejected_before_provider_and_legacy_supported(web, service)
 
 def test_latest_and_explicit_context(web, service):
     client, _, _ = web
-    first = service.run(RunRequest(benchmark_id="demo-full"))
-    latest = service.run(RunRequest(benchmark_id="juice-shop"))
+    first = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
+    latest = service.run(RunRequest(orchestration="scan", benchmark_id="juice-shop"))
     action = {"intent": "SHOW_FINDINGS"}
     assert (
         client.post("/api/chat", json={"action": action}).json()["run_id"]
@@ -248,7 +248,7 @@ def test_latest_and_explicit_context(web, service):
     ["Сколько нашёл SAST?", "Покажи результаты DAST", "Покажи HIGH", "Где отчёт?"],
 )
 def test_offline_phrases(web, service, message):
-    service.run(RunRequest(benchmark_id="demo-full"))
+    service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     assert web[0].post("/api/chat", json={"message": message}).status_code == 200
     web[2].factory.assert_not_called()
 
@@ -261,7 +261,7 @@ def test_localized_ui_and_registry_metadata(web):
         "ИИ-помощник",
         "История запусков",
         "Цель: OWASP Juice Shop",
-        "Обсудить этот запуск",
+        "Продолжить диалог об этом запуске",
         "Текущий запуск",
         "Стиль итогового вывода",
     ):
@@ -291,7 +291,7 @@ def test_unchecked_is_not_an_outage(web):
 
 
 def test_minimized_projection_and_schema(web, service, monkeypatch):
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     repo = web[1].state.repository
     findings = repo.findings(run.run_id)
     monkeypatch.setenv("LLM_API_KEY", "PRIVATE-SECRET")

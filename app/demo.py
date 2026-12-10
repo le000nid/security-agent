@@ -244,6 +244,7 @@ class DemoService:
                 child = self.service.run(
                     RunRequest(
                         benchmark_id=benchmark.id,
+                        orchestration="scan",
                         method_ids=run_methods,
                         llm_enabled=False,
                     )

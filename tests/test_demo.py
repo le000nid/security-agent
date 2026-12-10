@@ -74,7 +74,11 @@ def test_mixed_dast_engines_both_execute_and_partial_error_is_visible(
     service = RunService(tmp_path / "runs", preflight=Mock())
     selected = ["nosqli:catalog-operator", "dast:local-http"]
     result = service.run(
-        RunRequest(benchmark_id="nosqli-profile-catalog", method_ids=selected)
+        RunRequest(
+            orchestration="scan",
+            benchmark_id="nosqli-profile-catalog",
+            method_ids=selected,
+        )
     )
     assert result.status == "completed"
     assert [kind for kind, _ in calls] == ["nosqli", "nuclei"]
@@ -86,7 +90,11 @@ def test_mixed_dast_engines_both_execute_and_partial_error_is_visible(
 
     monkeypatch.setattr("app.agent.tools.run_nuclei", broken_nuclei)
     partial = service.run(
-        RunRequest(benchmark_id="nosqli-profile-catalog", method_ids=selected)
+        RunRequest(
+            orchestration="scan",
+            benchmark_id="nosqli-profile-catalog",
+            method_ids=selected,
+        )
     )
     assert partial.status == "completed_with_warnings"
     outcomes = {

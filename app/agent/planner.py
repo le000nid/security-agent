@@ -3,6 +3,7 @@
 import json
 
 from app.agent.models import AgentAction, AgentState
+from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan, build_plan
 from app.agent.validator import ActionValidator
 from app.config import Settings
 from app.llm import OpenAICompatibleClient
@@ -20,7 +21,9 @@ PLANNER_PROMPT = (
 
 def planner_input(state: AgentState, steps_remaining: int) -> dict:
     return {
-        "goal": "Analyze application security",
+        "goal": "Focused registered investigation"
+        if state.research_plan and state.goal != DEFAULT_GOAL
+        else "Analyze application security",
         "target": {
             "available": state.target_available,
             "validated": state.target_validated,
@@ -52,6 +55,9 @@ class Planner:
     ):
         self.client = client
         self.settings = settings or client.settings
+
+    def plan(self, state: AgentState) -> ResearchPlan:
+        return build_plan(self.client, state, self.settings)
 
     def choose(self, state: AgentState, steps_remaining: int) -> AgentAction:
         prompt = PLANNER_PROMPT + json.dumps(AgentAction.model_json_schema())

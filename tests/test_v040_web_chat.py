@@ -146,6 +146,7 @@ def test_full_ui_job_history_artifacts_filters(web):
         json={
             "benchmark_id": "demo-full",
             "mode": "full",
+            "orchestration": "scan",
             "llm_enabled": False,
             "report_tone": "funny",
             "report_language": "ru",
@@ -177,7 +178,7 @@ def test_full_ui_job_history_artifacts_filters(web):
 
 def test_repository_old_malformed_and_traversal(web, service):
     client, app, _ = web
-    result = service.run(RunRequest(benchmark_id="demo-full"))
+    result = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     path = app.state.repository.path(result.run_id, "summary.json")
     summary = json.loads(path.read_text())
     summary.pop("benchmark_id")
@@ -216,7 +217,7 @@ def test_single_active_job_and_failed_job(service):
 
     service.run = blocked
     manager = JobManager(service)
-    request = RunRequest(benchmark_id="demo-full")
+    request = RunRequest(orchestration="scan", benchmark_id="demo-full")
     first = manager.start(request)
     assert entered.wait(2)
 
@@ -253,7 +254,7 @@ def test_single_active_job_and_failed_job(service):
     ],
 )
 def test_chat_offline_intents(web, service, intent):
-    service.run(RunRequest(benchmark_id="demo-full"))
+    service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     client, _, llm = web
     response = client.post("/api/chat", json={"action": {"intent": intent}})
     assert response.status_code == 200, response.text
@@ -394,7 +395,7 @@ def test_llm_chat_schema_dynamic_metadata_and_failure_latch(web):
 
 def test_html_untrusted_content_is_not_executed(web, service):
     client, app, _ = web
-    result = service.run(RunRequest(benchmark_id="demo-full"))
+    result = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     payload = '<script>alert("xss")</script>'
     app.state.repository.path(result.run_id, "report.md").write_text(payload)
     response = client.get(f"/api/runs/{result.run_id}/artifacts/report.md")

@@ -3,10 +3,12 @@
 import logging
 
 from app.agent.models import Action, AgentState, Status, TraceEntry
+from app.agent.network_policy import PASSIVE_HTTP_METHODS
 from app.agent.planner import Planner
 from app.agent.reporting import finalize
 from app.agent.tools import ToolRegistry, apply_result
 from app.agent.validator import STAGES, ActionValidator
+from app.agent.verification import candidates, choose_verification
 from app.config import Settings
 from app.llm_output import LLMError
 from app.safe_logging import redact
@@ -79,6 +81,9 @@ def execute_action(
             status=result.status.value,
             findings_count=len(state.findings),
             message=result.error_code,
+            method_statuses={
+                item["id"]: item["status"] for item in result.method_results
+            },
         ),
     )
     sync_usage(state, registry)
@@ -110,14 +115,178 @@ def skip_empty_enrichment(state: AgentState) -> None:
             state.enrichment_status = Status.SKIPPED
 
 
+def review_observations(state: AgentState, registry: ToolRegistry, settings: Settings):
+    """One model-guided, validated repetition after initial scanner stages."""
+    if (
+        state.review_attempted
+        or state.research_plan is None
+        or not ActionValidator.scanning_terminal(state)
+    ):
+        return
+    state.review_attempted = True
+    try:
+        available = candidates(state)
+    except (OSError, ValueError, TypeError):
+        state.warnings.append("agent_review_unavailable")
+        return
+    if not available:
+        return
+    if (
+        state.agent_step_count >= settings.agent_max_steps
+        or state.planner_request_count >= settings.agent_max_planner_calls
+    ):
+        state.warnings.append("agent_review_limit_reached")
+        return
+    from app.events import RunEvent, emit
+
+    try:
+        decision = choose_verification(registry.client, state, settings, available)
+    except Exception as exc:
+        code = exc.code if isinstance(exc, LLMError) else "agent_review_unavailable"
+        state.warnings.append(code)
+        state.trace.append(
+            TraceEntry(
+                step=len(state.trace) + 1,
+                action="REVIEW_OBSERVATIONS",
+                decision_source="llm_planner",
+                decision_reason="Model review unavailable; scanner findings retained.",
+                status="rejected",
+                error_code=code,
+            )
+        )
+        sync_usage(state, registry)
+        return
+    sync_usage(state, registry)
+    if decision.method_id is None:
+        state.trace.append(
+            TraceEntry(
+                step=len(state.trace) + 1,
+                action="REVIEW_OBSERVATIONS",
+                decision_source="llm_planner",
+                decision_reason="No registered repetition selected.",
+                status="completed",
+            )
+        )
+        return
+    try:
+        result = registry.reproduce_nuclei(state, decision.method_id)
+    except ValueError:
+        state.warnings.append("agent_verification_rejected")
+        return
+    state.agent_step_count += 1
+    state.verification_results.append(result)
+    state.trace.append(
+        TraceEntry(
+            step=len(state.trace) + 1,
+            action="VERIFY_METHOD",
+            decision_source="llm_planner",
+            decision_reason=redact(decision.reason),
+            status=result["status"],
+        )
+    )
+    emit(
+        registry.observer,
+        RunEvent(
+            event="verification_completed",
+            run_id=state.run_id,
+            action="VERIFY_METHOD",
+            status=result["status"],
+            findings_count=len(state.findings),
+        ),
+    )
+    if result["status"] == "error":
+        state.warnings.append("agent_verification_failed")
+
+
 def run_agent(
     state: AgentState, planner: Planner, registry: ToolRegistry, settings: Settings
 ) -> AgentState:
     prepare_optional_stages(state, registry)
+    state.eligible_methods = [
+        item
+        for item in state.eligible_methods
+        if (item["type"] == "dast" and state.target_available)
+        or (item["type"] == "sast" and state.source_available)
+    ]
+    if state.eligible_methods:
+        from app.agent.research_plan import ResearchPlan
+        from app.events import RunEvent, emit
+
+        try:
+            plan = planner.plan(state)
+            if not isinstance(plan, ResearchPlan):
+                raise LLMError("planner", "plan_schema_invalid")
+            state.research_plan = plan
+            state.selected_methods = plan.method_ids
+            blocked = [
+                method
+                for method in plan.method_ids
+                if method.startswith(("dast:", "nosqli:"))
+                and method not in PASSIVE_HTTP_METHODS
+            ]
+            if blocked:
+                state.warnings.append("agent_active_methods_not_executed")
+                state.method_results.extend(
+                    {"id": method, "status": "approval_required", "findings_count": 0}
+                    for method in blocked
+                )
+            state.trace.append(
+                TraceEntry(
+                    step=len(state.trace) + 1,
+                    action="PLAN_RESEARCH",
+                    decision_source="llm_planner",
+                    decision_reason=f"Validated {len(plan.method_ids)} registered methods.",
+                    status="completed",
+                )
+            )
+            if not any(item.startswith("sast:") for item in plan.method_ids):
+                if state.sast_status == Status.NOT_STARTED:
+                    state.sast_status = Status.SKIPPED
+            if not any(
+                item.startswith(("dast:", "nosqli:")) for item in plan.method_ids
+            ):
+                if state.dast_status == Status.NOT_STARTED:
+                    state.dast_status = Status.SKIPPED
+            emit(
+                registry.observer,
+                RunEvent(
+                    event="plan_ready",
+                    run_id=state.run_id,
+                    status="completed",
+                    method_ids=plan.method_ids,
+                    method_statuses=dict.fromkeys(blocked, "approval_required"),
+                    categories=plan.categories,
+                ),
+            )
+        except Exception as exc:
+            safe = (
+                exc if isinstance(exc, LLMError) else LLMError("planner", "unavailable")
+            )
+            state.last_error, state.last_error_code = safe.message, safe.code
+            state.trace.append(
+                TraceEntry(
+                    step=len(state.trace) + 1,
+                    action="PLAN_RESEARCH",
+                    decision_source="llm_planner",
+                    decision_reason="Model plan rejected by application.",
+                    status="rejected",
+                    error_code=safe.code,
+                )
+            )
+            state.exit_code = 5
+            state.finish_reason = "agent_plan_failed"
+            sync_usage(state, registry)
+            finalize(
+                state,
+                registry.paths,
+                registry.client.public_metadata() if registry.client else None,
+            )
+            return state
     validator = ActionValidator()
     rejected = 0
     while not state.finished:
         skip_empty_enrichment(state)
+        review_observations(state, registry, settings)
         if state.agent_step_count >= settings.agent_max_steps:
             state.exit_code = state.exit_code or 5
             state.finish_reason = "agent_limit_reached"
@@ -219,6 +388,7 @@ def run_agent(
 
 
 def run_deterministic(state: AgentState, registry: ToolRegistry) -> AgentState:
+    state.orchestration = "deterministic"
     prepare_optional_stages(state, registry)
     validator = ActionValidator()
     for action in Action:

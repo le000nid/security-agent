@@ -17,3 +17,8 @@ table{min-width:700px}td:last-child{max-width:250px}
 #run-meta{border-left:0}
 #scan-progress{width:100%;height:13px;accent-color:#8ddfca}
 @media(max-width:850px){.benchmark-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+textarea{display:block;width:100%;margin:7px 0 16px;padding:12px;border:1px solid #48566a;border-radius:7px;background:#101923;color:#e8edf6;font:inherit;resize:vertical}
+textarea:focus-visible{outline:3px solid #89d7ff;outline-offset:3px}
+.hero select{max-width:560px}
+#agent-plan,#saved-plan{border-left:4px solid #8ddfca;padding:14px;background:#152b33;border-radius:8px}
+#agent-plan ul,#saved-plan ul{margin:8px 0 0;padding-left:22px}

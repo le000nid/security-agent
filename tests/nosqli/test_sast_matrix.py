@@ -215,7 +215,12 @@ def test_service_preserves_exact_locations_in_common_reports(tmp_path, monkeypat
     no_llm = Mock(side_effect=AssertionError("No provider calls"))
     service = RunService(tmp_path / "runs", client_factory=no_llm)
     result = service.run(
-        RunRequest(benchmark_id="nosqli-sast-matrix", mode="sast", llm_enabled=False)
+        RunRequest(
+            orchestration="scan",
+            benchmark_id="nosqli-sast-matrix",
+            mode="sast",
+            llm_enabled=False,
+        )
     )
     checked = verify_run(tmp_path / "runs")
     assert checked["findings"] == 40 and checked["llm_requests"] == 0

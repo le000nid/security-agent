@@ -4,6 +4,7 @@ import json
 from collections import Counter
 
 from app import __version__
+from app.agent.evidence import evidence_context
 from app.agent.models import AgentState, Status
 from app.juice_benchmark import evaluate_juice_shop
 from app.parser import save_findings
@@ -74,10 +75,20 @@ def write_reports(
     summary = {
         "version": __version__,
         "run_id": state.run_id,
+        "strategy": state.strategy,
+        "context_run_id": state.context_run_id,
+        "findings_origin": "saved_context" if state.context_run_id else "current_run",
+        "blue_plan": state.blue_plan,
         "benchmark_id": state.benchmark_id,
         "benchmark_name": state.benchmark_name,
         "nosqli_profiles": state.nosqli_profiles,
         "selected_methods": state.selected_methods,
+        "research_goal": redact(state.goal),
+        "research_plan": state.research_plan.model_dump(mode="json")
+        if state.research_plan
+        else None,
+        "trace": trace,
+        "verification_results": state.verification_results,
         "method_results": state.method_results,
         "methods_completed": sum(
             item["status"] == "completed" for item in state.method_results
@@ -133,7 +144,9 @@ def write_reports(
             for name in ("sast", "dast", "enrichment", "ai_brief", "report")
         },
     }
-    if state.benchmark_id == "juice-shop":
+    if state.context_benchmark is not None:
+        summary["juice_shop_benchmark"] = state.context_benchmark
+    elif state.benchmark_id == "juice-shop" and not state.context_run_id:
         summary["juice_shop_benchmark"] = evaluate_juice_shop(
             state.findings,
             state.selected_methods,
@@ -141,6 +154,9 @@ def write_reports(
             scanner_completed=state.dast_status == Status.COMPLETED,
             live_catalog=state.benchmark_snapshot,
         )
+    summary["evidence_context"] = evidence_context(
+        state.findings, summary.get("juice_shop_benchmark"), state.context_run_id
+    )
     if state.benchmark_expected and not state.selected_methods:
         expected = json.loads(
             (config_directory() / "expected" / state.benchmark_expected).read_text(
@@ -192,6 +208,8 @@ def write_reports(
     scope = [
         f"Benchmark: {_inline(state.benchmark_name or 'legacy direct input')} ({_inline(state.benchmark_id or 'unregistered')}); mode: {_inline(state.mode or 'legacy')}",
         f"Run status: **{status}**",
+        f"Strategy: {state.strategy}",
+        f"Context run: {_inline(state.context_run_id or 'none')}",
         f"SAST source: {_inline(state.source_path or 'not configured')} (stage: {state.sast_status.value})",
         f"DAST target: {_inline(state.target_url or 'not configured')} (stage: {state.dast_status.value})",
         "Stages: " + ", ".join(f"{k}={v}" for k, v in summary["stages"].items()),
@@ -229,6 +247,17 @@ def write_reports(
             f"Last error: {_inline(state.last_error_code or 'run_error')} — {_inline(state.last_error)}"
         )
     scope.extend(render_brief(state))
+    context = summary["evidence_context"]
+    if context["origin_started_at"]:
+        scope.append("Context run started: " + context["origin_started_at"])
+    if context["references"]:
+        scope.extend(
+            ["", "## Reference material"]
+            + [
+                f"- [{ref['id']} — {ref['title']}]({ref['url']})"
+                for ref in context["references"]
+            ]
+        )
     lines = ["", "## Agent execution", "", f"Orchestration: {state.orchestration}", ""]
     for item in state.trace:
         decision_label = {

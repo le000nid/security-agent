@@ -10,6 +10,7 @@ from types import MappingProxyType
 import yaml
 
 from app.agent.models import Action, AgentState, Status, ToolResult
+from app.agent.network_policy import PASSIVE_HTTP_METHODS
 from app.agent.reporting import write_reports
 from app.agent.validator import STAGES, ActionValidator
 from app.brief import generate_ai_brief
@@ -49,9 +50,11 @@ class ToolRegistry:
         batch_size: int = 1,
         settings: Settings | None = None,
         observer: Observer | None = None,
+        agent_target: str | None = None,
     ):
         self.paths, self.client = paths, client
         self.observer = observer
+        self.agent_target = agent_target
         self.include_evidence, self.batch_size = include_evidence, batch_size
         self.settings = settings or Settings()
         self.tools = MappingProxyType(
@@ -105,6 +108,59 @@ class ToolRegistry:
         result.duration_ms = max(0, int((monotonic() - started) * 1000))
         return result
 
+    def reproduce_nuclei(self, state: AgentState, method_id: str) -> dict:
+        """Repeat one selected reviewed template; do not create a new finding."""
+        from app.agent.verification import candidates
+        from app.validation import validate_target_url
+
+        if (
+            method_id not in PASSIVE_HTTP_METHODS
+            or not self.agent_target
+            or state.target_url != self.agent_target
+            or not state.target_available
+            or state.verification_results
+        ):
+            raise ValueError("verification_not_allowed")
+        available = {item["method_id"]: item for item in candidates(state)}
+        if method_id not in available:
+            raise ValueError("verification_not_allowed")
+        target = validate_target_url(state.target_url)
+        item = available[method_id]
+        original = [
+            finding for finding in state.findings if finding.id in item["finding_ids"]
+        ]
+        raw = self.paths.logs / "raw_nuclei_verify.jsonl"
+        try:
+            run_nuclei(
+                target,
+                raw,
+                template_ids=(method_id.removeprefix("dast:"),),
+                timeout_seconds=60,
+            )
+            repeated = parse_nuclei_jsonl(raw)
+            reproduced = any(
+                later.title == earlier.title
+                and later.location == earlier.location
+                and later.evidence.startswith(item["template_id"])
+                for later in repeated
+                for earlier in original
+            )
+            return {
+                "method_id": method_id,
+                "finding_ids": item["finding_ids"],
+                "status": "reproduced" if reproduced else "not_reproduced",
+                "raw_output_ref": raw.as_posix(),
+                "limitation": "Same scanner template repeated; exploitation was not tested.",
+            }
+        except Exception:
+            return {
+                "method_id": method_id,
+                "finding_ids": item["finding_ids"],
+                "status": "error",
+                "raw_output_ref": raw.as_posix(),
+                "limitation": "Reproduction check failed; original finding remains unchanged.",
+            }
+
     def _sast(self, state: AgentState) -> ToolResult:
         raw = self.paths.logs / "raw_semgrep.json"
         selected = tuple(
@@ -137,22 +193,41 @@ class ToolRegistry:
         )
 
     def _dast(self, state: AgentState) -> ToolResult:
+        if state.orchestration == "agent":
+            selected = tuple(
+                method.removeprefix("dast:")
+                for method in dict.fromkeys(state.selected_methods)
+                if method in PASSIVE_HTTP_METHODS
+            )
+            if (
+                not self.agent_target
+                or state.target_url != self.agent_target
+                or not selected
+            ):
+                return ToolResult(
+                    tool=Action.RUN_DAST, success=True, status=Status.SKIPPED
+                )
+            return self._scan_http(state, selected, [])
+
         selected = tuple(
             method.removeprefix("dast:")
             for method in state.selected_methods
             if method.startswith("dast:")
         )
+        return self._scan_http(state, selected, state.nosqli_profiles)
+
+    def _scan_http(
+        self, state: AgentState, selected: tuple[str, ...], nosqli_profiles: list[str]
+    ) -> ToolResult:
         findings = []
         method_results = []
         warnings = []
         completed = 0
         failed = 0
-        if state.nosqli_profiles:
+        if nosqli_profiles:
             raw_nosqli = self.paths.logs / "raw_nosqli.json"
             try:
-                result = scan_profiles(
-                    state.target_url, state.nosqli_profiles, raw_nosqli
-                )
+                result = scan_profiles(state.target_url, nosqli_profiles, raw_nosqli)
                 findings.extend(result.findings)
                 warnings.extend(result.warnings)
                 method_results.extend(
@@ -171,13 +246,22 @@ class ToolRegistry:
                 warnings.append("nosqli_scan_failed")
                 method_results.extend(
                     {"id": f"nosqli:{profile}", "status": "failed", "findings_count": 0}
-                    for profile in state.nosqli_profiles
+                    for profile in nosqli_profiles
                 )
-        if selected or not state.selected_methods and not state.nosqli_profiles:
+        if selected or not state.selected_methods and not nosqli_profiles:
             raw_nuclei = self.paths.logs / "raw_nuclei.jsonl"
             try:
                 if selected:
-                    run_nuclei(state.target_url, raw_nuclei, template_ids=selected)
+                    run_nuclei(
+                        state.target_url,
+                        raw_nuclei,
+                        template_ids=selected,
+                        **(
+                            {"timeout_seconds": 60}
+                            if state.orchestration == "agent"
+                            else {}
+                        ),
+                    )
                 else:
                     run_nuclei(state.target_url, raw_nuclei)
                 nuclei_findings = parse_nuclei_jsonl(raw_nuclei)
@@ -227,9 +311,9 @@ class ToolRegistry:
             findings_added=len(findings),
             raw_output_ref=(
                 (self.paths.logs / "raw_nuclei.jsonl").as_posix()
-                if selected and not state.nosqli_profiles
+                if selected and not nosqli_profiles
                 else (self.paths.logs / "raw_nosqli.json").as_posix()
-                if state.nosqli_profiles and not selected
+                if nosqli_profiles and not selected
                 else None
             ),
             warnings=warnings,

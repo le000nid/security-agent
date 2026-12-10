@@ -141,7 +141,9 @@ def test_duplicate_and_disabled_registry():
 )
 def test_benchmark_service_without_llm(service, benchmark, mode, count):
     events = []
-    result = service.run(RunRequest(benchmark_id=benchmark), events.append)
+    result = service.run(
+        RunRequest(orchestration="scan", benchmark_id=benchmark), events.append
+    )
     assert result.status == "completed" and result.findings_count == count
     service.client_factory.assert_not_called()
     summary = RunRepository(service.runs_dir).detail(result.run_id)
@@ -165,14 +167,22 @@ def test_benchmark_service_without_llm(service, benchmark, mode, count):
 @pytest.mark.parametrize(
     "run_request",
     [
-        RunRequest(benchmark_id="juice-shop", mode="sast"),
-        RunRequest(benchmark_id="sample-sast", mode="full"),
-        RunRequest(benchmark_id="demo-full", target_url="http://localhost:3000"),
-        RunRequest(benchmark_id="sample-sast", source_path="targets/sample-app"),
-        RunRequest(benchmark_id="unknown"),
-        RunRequest(benchmark_id="demo-full", orchestration="agent"),
-        RunRequest(mode="sast"),
-        RunRequest(target_url="http://evil.example"),
+        RunRequest(orchestration="scan", benchmark_id="juice-shop", mode="sast"),
+        RunRequest(orchestration="scan", benchmark_id="sample-sast", mode="full"),
+        RunRequest(
+            orchestration="scan",
+            benchmark_id="demo-full",
+            target_url="http://localhost:3000",
+        ),
+        RunRequest(
+            orchestration="scan",
+            benchmark_id="sample-sast",
+            source_path="targets/sample-app",
+        ),
+        RunRequest(orchestration="scan", benchmark_id="unknown"),
+        RunRequest(benchmark_id="demo-full", orchestration="agent", llm_enabled=False),
+        RunRequest(orchestration="scan", mode="sast"),
+        RunRequest(orchestration="scan", target_url="http://evil.example"),
     ],
 )
 def test_invalid_run_requests(service, run_request):
@@ -183,7 +193,11 @@ def test_invalid_run_requests(service, run_request):
 
 def test_legacy_direct_same_identity_not_assumed(service):
     result = service.run(
-        RunRequest(source_path="targets/sample-app", target_url="http://localhost:3000")
+        RunRequest(
+            orchestration="scan",
+            source_path="targets/sample-app",
+            target_url="http://localhost:3000",
+        )
     )
     summary = RunRepository(service.runs_dir).summary(result.run_id)
     assert summary["benchmark_id"] is None and not summary["same_application"]
@@ -195,7 +209,7 @@ def test_legacy_direct_same_identity_not_assumed(service):
 
 def test_partial_dast_failure_preserves_sast(service):
     service.preflight.side_effect = ValueError("private exception")
-    result = service.run(RunRequest(benchmark_id="demo-full"))
+    result = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     assert result.status == "failed" and result.findings_count == 4
     assert (
         "private exception"
@@ -218,9 +232,15 @@ def test_agent_service_wiring(service, monkeypatch):
     # The enrichment layer is already covered exhaustively by the v0.3 suite.
     client.enrich.side_effect = ValueError("offline")
     result = service.run(
-        RunRequest(benchmark_id="demo-full", orchestration="agent", llm_enabled=True)
+        RunRequest(
+            benchmark_id="demo-full",
+            orchestration="agent",
+            llm_enabled=True,
+            research_goal=None,
+        )
     )
-    assert result.findings_count == 7 and result.status == "completed_with_warnings"
+    assert result.findings_count == 4 and result.status == "completed_with_warnings"
+    assert result.summary["stages"]["dast"] == "skipped"
     planner.choose.assert_called_once()
     client.ensure_model_available.assert_called_once()
     trace = RunRepository(service.runs_dir).detail(result.run_id)["trace"]
@@ -232,7 +252,12 @@ def test_observer_failure_is_nonfatal(service):
     def broken(event):
         raise RuntimeError("presentation failed")
 
-    assert service.run(RunRequest(benchmark_id="demo-full"), broken).exit_code == 0
+    assert (
+        service.run(
+            RunRequest(orchestration="scan", benchmark_id="demo-full"), broken
+        ).exit_code
+        == 0
+    )
     emit(None, None)
 
 

@@ -17,7 +17,11 @@ class NucleiError(RuntimeError):
 
 
 def run_nuclei(
-    target_url: str, output_path: Path, *, template_ids: tuple[str, ...] | None = None
+    target_url: str,
+    output_path: Path,
+    *,
+    template_ids: tuple[str, ...] | None = None,
+    timeout_seconds: int = 15 * 60,
 ) -> None:
     """Run Nuclei against an already validated target and write JSONL output."""
 
@@ -67,7 +71,7 @@ def run_nuclei(
                 capture_output=True,
                 text=True,
                 env=scanner_environment(home),
-                timeout=15 * 60,
+                timeout=timeout_seconds,
             )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise NucleiError(f"Failed to run nuclei: {exc}") from exc

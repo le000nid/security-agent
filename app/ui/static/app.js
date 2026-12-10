@@ -3,9 +3,13 @@ const $ = id => document.getElementById(id);
 let benchmarks = [], methods = [], selectedMethods = new Set(), selectedRun = null, allFindings = [], rationales = {};
 let methodNames = new Map();
 let methodRequest = 0;
+let submitting = false;
 let chatRuns = [], chatFindings = [], chatBusy = false;
+const DEFAULT_GOAL = "Проверь защищённость приложения всеми применимыми методами.";
+const BLUE_GOAL = "Проанализируй сохранённые находки и предложи проверяемый план исправлений.";
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const statuses = {
+  approval_required: "не выполнено · требуется отдельное разрешение",
   completed: "завершено", completed_with_warnings: "завершено с предупреждениями",
   completed_with_retries: "завершено после повторных запросов",
   completed_with_failures: "завершено с частичными ошибками", failed: "ошибка",
@@ -14,15 +18,18 @@ const statuses = {
   unavailable: "недоступно", unchecked: "не проверено", confirmed:"учебное обнаружение",
   potential:"потенциальный индикатор", missed:"не обнаружено на позитивном сценарии",
   no_finding:"находок нет", control_passed:"контроль пройден", false_positive:"ложное срабатывание",
-  unverified:"контракт учебного сценария не пройден"
+  unverified:"контракт учебного сценария не пройден", reproduced:"сигнал повторился",
+  not_reproduced:"сигнал не повторился", error:"ошибка"
 };
 const stages = {sast:"SAST", dast:"DAST", enrichment:"Обогащение", ai_brief:"Итог ИИ", report:"Отчёт"};
 const actions = {
+  PLAN_RESEARCH:"Планирование исследования", PLAN_REMEDIATION:"Планирование исправлений", REVIEW_OBSERVATIONS:"Анализ наблюдений",
+  VERIFY_METHOD:"Повторная проверка сигнала",
   RUN_SAST:"Проверка исходного кода (SAST)", RUN_DAST:"Проверка HTTP-сервиса (DAST)",
   ENRICH_FINDINGS:"Обогащение находок", GENERATE_AI_BRIEF:"Формирование итога ИИ",
   GENERATE_REPORT:"Сохранение отчёта", FINISH:"Завершение",
   INVALID:"Некорректное решение", run_created:"Создание запуска",
-  run_completed:"Завершение запуска", stage_started:"Начало этапа",
+  run_completed:"Завершение запуска", plan_ready:"План исследования готов", verification_completed:"Повторная проверка сигнала", stage_started:"Начало этапа",
   stage_completed:"Завершение этапа", stage_warning:"Предупреждение этапа"
 };
 const decisionSources = {
@@ -31,10 +38,15 @@ const decisionSources = {
   deterministic:"Фиксированная последовательность"
 };
 const errors = {
+  agent_active_methods_not_executed: "Активные методы из плана не выполнялись.",
+  agent_target_not_registered: "Сетевые проверки агента доступны только для зарегистрированного стенда.",
   llm_unavailable:"LLM недоступен или подключение чата не проверено. Доступны локальные фильтры и обычное сканирование без ИИ.",
   llm_preflight_failed:"Проверка доступности LLM не пройдена.",
   llm_busy:"LLM уже обрабатывает запрос. Дождитесь ответа.",
   agent_requires_llm:"Для режима «ИИ-агент» включите ИИ. Обычное сканирование работает без него.",
+  blue_context_required:"Blue Team нужен завершённый запуск того же локального стенда.",
+  blue_context_mismatch:"Сохранённый запуск не подходит для Blue Team.",
+  blue_methods_not_allowed:"Blue Team использует методы только из сохранённого запуска.",
   scan_already_running:"Анализ уже выполняется. Дождитесь завершения.",
   run_not_found:"Сохранённый запуск не найден. Сначала выполните анализ.",
   run_unreadable:"Не удалось прочитать результаты запуска.",
@@ -98,6 +110,7 @@ const categoryNames = {
 };
 function categoryName(value) { return categoryNames[value] || value || "Без категории"; }
 function orchestration(value) { return value === "agent" ? "ИИ-агент" : "Обычное сканирование"; }
+function strategyName(value) { return value === "blue" ? "Blue Team" : "Red Team"; }
 function notify(message) { $("notice").textContent = message; }
 function fail(error) { notify(error.message || "Не удалось выполнить операцию."); }
 async function api(path, body) {
@@ -124,7 +137,7 @@ function selectBenchmark() {
     ? "Для этой цели доступны анализ исходников и HTTP-сервиса одного учебного проекта."
     : benchmark.source_path ? "Доступны только проверки исходного кода. HTTP-сервис к этому набору не привязан."
     : "Доступны только HTTP-проверки. Исходники именно этой цели не предоставлены.";
-  selectedMethods.clear(); loadMethods().catch(fail);
+  selectedMethods.clear(); return loadMethods();
 }
 function selectedCount() {
   $("selected-method-count").textContent = "Выбрано методов: " + selectedMethods.size;
@@ -136,7 +149,7 @@ function methodControl(method, disabled) {
   input.disabled = disabled; input.checked = selectedMethods.has(method.id);
   input.onchange = () => { if (input.checked) selectedMethods.add(method.id); else selectedMethods.delete(method.id); selectedCount(); };
   const text = node("span", method.name_ru);
-  const reason = node("small", disabled ? methodAvailability(method) : "Доступен · " + method.analysis_type.toUpperCase());
+  const reason = node("small", disabled ? methodAvailability(method) : method.agent_execution_policy === "approval_required" ? "Активная проверка · агент не запускает" : "Пассивная проверка · " + method.analysis_type.toUpperCase());
   const details = node("details", undefined, "method-explanation");
   details.append(node("summary", "Что проверяется"), node("p", method.description_ru), node("p", method.applicability), node("p", "Инструмент: " + method.implementation + " · Статус: " + method.detector_status + " · Уверенность: " + method.confidence), node("p", "Технологии: " + (method.supported_technologies.join(", ") || "не ограничены") + " · Параметры: " + (method.parameters.length ? "см. определение" : "нет")), node("p", "Критерий: " + method.confirmation_criterion), node("p", "Положительный контроль: " + (method.positive_targets.length ? "есть" : "нет") + " · Отрицательный контроль: " + (method.negative_control_targets.length ? "есть" : "нет")));
   if (method.source_author || method.source_commit) details.append(node("p", "Источник: " + (method.source_author || "не указан") + (method.source_commit ? " · " + method.source_commit : "")));
@@ -155,8 +168,7 @@ async function loadMethods() {
   methods = loaded;
   const available = methods.filter(m => m.availability === "available");
   selectedMethods = new Set(available.map(m => m.id));
-  $("available-count").textContent = available.length + " применимых HTTP-проверок · без ИИ по умолчанию";
-  $("scan-all").disabled = !available.length;
+  updateStrategy();
   const categories = [...new Set(methods.map(m => m.category))].sort();
   const previous = $("method-category").value;
   $("method-category").replaceChildren(Object.assign(node("option", "Все категории"), {value:""}));
@@ -203,16 +215,36 @@ $("configure").onclick = () => {
   if (open) $("single-panel").scrollIntoView({behavior:"smooth"});
 };
 $("llm").onchange = llmControls;
+async function loadBlueContexts() {
+  const previous = $("blue-context").value;
+  const runs = await api("/api/runs");
+  const eligible = runs.filter(run => run.benchmark_id === "juice-shop" && ["agent", "deterministic"].includes(run.orchestration) && (run.strategy || "red") === "red" && ["completed", "completed_with_warnings"].includes(run.status));
+  $("blue-context").replaceChildren(...eligible.map(run => Object.assign(node("option", run.run_id + " · " + (run.orchestration === "agent" ? "Red" : "сканирование") + " · находок: " + run.total), {value:run.run_id})));
+  if (eligible.some(run => run.run_id === previous)) $("blue-context").value = previous;
+  updateStrategy();
+}
+function updateStrategy() {
+  const blue = $("strategy").value === "blue";
+  $("blue-context-label").hidden = !blue;
+  $("blue-context").hidden = !blue;
+  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? !$("blue-context").value : !methods.some(method => method.availability === "available"));
+  $("available-count").textContent = blue
+    ? "Blue анализирует сохранённые результаты. Повторный локальный контроль не означает исправление кода."
+    : methods.length ? methods.filter(method => method.availability === "available").length + " методов в каталоге для стенда · агент выполняет пассивные проверки" : "Загрузка применимых проверок…";
+  $("research-goal").placeholder = blue ? "Например: предложи порядок исправления" : "Например: проверь раскрытие информации";
+}
+$("strategy").onchange = updateStrategy;
+$("blue-context").onchange = updateStrategy;
 async function loadBenchmarks() {
   const [loadedBenchmarks, catalog] = await Promise.all([api("/api/benchmarks"), api("/api/methods")]);
   benchmarks = loadedBenchmarks.filter(b => b.id === "juice-shop");
   methodNames = new Map(catalog.map(method => [method.id, method.name_ru]));
   if (!benchmarks.length) throw new Error("OWASP Juice Shop отсутствует в реестре целей.");
-  selectBenchmark();
+  await selectBenchmark();
 }
 function displayLLM(data) {
   const detail = data.error_message ? " · " + data.error_message : "";
-  $("llm-status").textContent = "Подключение чата к LLM: " + status(data.connectivity) + " · " + data.provider + " / " + data.model + detail;
+  $("llm-status").textContent = "Подключение ИИ: " + status(data.connectivity) + " · " + data.provider + " / " + data.model + detail;
 }
 $("check-llm").onclick = async () => {
   $("check-llm").disabled = true;
@@ -220,23 +252,40 @@ $("check-llm").onclick = async () => {
   catch (error) { fail(error); }
   finally { $("check-llm").disabled = false; }
 };
-async function startScan(ids, full = false) {
+async function startScan(ids, kind = "agent") {
+  if (submitting || sessionStorage.getItem("activeJob")) return;
+  submitting = true;
   notify(""); $("start").disabled = true; $("scan-all").disabled = true;
   try {
-    if (!ids.length) throw new Error(errorText("methods_required"));
+    const agent = kind === "agent";
+    const strategy = agent ? $("strategy").value : "red";
+    if (strategy === "red" && !ids.length) throw new Error(errorText("methods_required"));
+    if (strategy === "blue" && !$("blue-context").value) throw new Error(errorText("blue_context_required"));
+    if (agent) {
+      const connection = await api("/api/llm/check", {});
+      displayLLM(connection);
+      if (connection.connectivity !== "available") {
+        $("scan-only").hidden = false;
+        throw new Error("LLM недоступна. Проверьте подключение или явно запустите проверку без ИИ.");
+      }
+    }
     const job = await api("/api/scans", {
-      benchmark_id:"juice-shop", orchestration:full ? "scan" : $("orchestration").value,
-      method_ids:ids,
-      llm_enabled:!full && $("llm").checked, include_evidence_in_llm:!full && $("llm").checked && $("evidence").checked,
-      report_tone:$("tone").value, report_language:$("language").value
+      benchmark_id:"juice-shop", orchestration:kind, strategy,
+      context_run_id:strategy === "blue" ? $("blue-context").value : null,
+      method_ids:strategy === "blue" ? null : ids,
+      llm_enabled:agent, include_evidence_in_llm:agent && $("evidence").checked,
+      report_tone:$("tone").value, report_language:$("language").value,
+      research_goal:agent ? ($("research-goal").value.trim() || (strategy === "blue" ? BLUE_GOAL : DEFAULT_GOAL)) : null
     });
     watchJob(job.job_id);
-  } catch (error) { fail(error); $("start").disabled = false; $("scan-all").disabled = false; }
+  } catch (error) { fail(error); $("start").disabled = false; }
+  finally { submitting = false; updateStrategy(); }
 }
 $("scan-form").onsubmit = event => {
-  event.preventDefault(); startScan([...selectedMethods]);
+  event.preventDefault(); startScan([...selectedMethods], $("orchestration").value);
 };
-$("scan-all").onclick = () => startScan(methods.filter(m => m.availability === "available").map(m => m.id), true);
+$("scan-all").onclick = () => startScan(methods.filter(m => m.availability === "available").map(m => m.id), "agent");
+$("scan-only").onclick = () => startScan(methods.filter(m => m.availability === "available").map(m => m.id), "scan");
 function watchJob(id) {
   $("start").disabled = true; $("scan-all").disabled = true; sessionStorage.setItem("activeJob", id);
   $("progress").hidden = false; $("open-result").hidden = true; pollJob(id);
@@ -245,33 +294,44 @@ async function pollJob(id) {
   try {
     const job = await api("/api/jobs/" + encodeURIComponent(id));
     const elapsed = job.duration_ms ?? (job.started_at ? Date.now() - job.started_at * 1000 : 0);
-    const scanEvent = [...job.events].reverse().find(item => item.action === "RUN_DAST");
-    const scanDone = scanEvent?.event === "stage_completed";
-    const selected = (job.selected_methods || []).length;
+    const methodStatuses = Object.assign(Object.create(null), ...job.events.map(item => item.method_statuses || {}));
+    for (const item of job.result?.summary?.method_results || []) methodStatuses[item.id] = item.status;
+    const controlDone = job.events.some(item => item.event === "verification_completed");
+    const chosen = job.selected_methods || [];
+    const blocked = chosen.filter(id => methodStatuses[id] === "approval_required").length;
+    const selected = chosen.length - blocked;
+    const completed = job.strategy === "blue" ? Number(controlDone) : chosen.filter(id => ["completed", "completed_with_warnings"].includes(methodStatuses[id])).length;
     const finished = !["queued", "running"].includes(job.status);
     const latest = job.events.at(-1);
-    const phase = finished ? (job.status === "completed" ? "Результат сохранён" : "Проверка прервана") : latest?.event === "stage_started" ? (actions[latest.action] || "Выполняется проверка") : scanDone ? "Ожидается следующий этап" : "Проверяется локальный HTTP-сервис";
+    const plan = [...job.events].reverse().find(item => item.event === "plan_ready");
+    $("agent-plan").hidden = !plan;
+    if (plan) {
+      $("plan-categories").textContent = "Направления: " + plan.categories.map(categoryName).join(", ");
+      $("plan-methods").replaceChildren(...plan.method_ids.map(method => node("li", methodNames.get(method) || method)));
+    }
+    const phase = finished ? (job.status === "completed" ? "Ответ агента и отчёт сохранены" : job.status === "completed_with_warnings" ? "Анализ завершён частично" : "Проверка прервана") : latest?.event === "stage_started" ? (actions[latest.action] || "Выполняется проверка") : latest?.event === "plan_ready" ? "План готов, запускаются разрешённые методы" : plan ? "Анализируются наблюдения" : "Составляется план исследования";
     $("job-status").textContent = status(job.status) + " · " + phase + " · " + Math.round(elapsed / 1000) + " с";
-    $("progress-count").textContent = (scanDone ? selected : 0) + " / " + selected + " проверок завершено. " + (finished ? "Откройте результат ниже." : "Продолжительность этапов зависит от ответов сервиса; точная оценка недоступна.");
+    $("progress-count").textContent = completed + " / " + selected + " выполнено." + (blocked ? " Активных методов пропущено: " + blocked + "." : "") + (finished ? " Откройте результат ниже." : "");
     $("scan-progress").max = selected || 1;
-    $("scan-progress").value = scanDone ? selected : 0;
+    $("scan-progress").value = completed;
     $("method-progress").replaceChildren(...(job.selected_methods || []).map(method => {
       const action = method.startsWith("sast:") ? "RUN_SAST" : "RUN_DAST";
-      const last = [...job.events].reverse().find(event => event.action === action);
-      const current = last?.event === "stage_started" ? "running" : last?.status || (job.status === "failed" ? "skipped" : "queued");
+      const last = [...job.events].reverse().find(event => event.action === (job.strategy === "blue" ? "VERIFY_METHOD" : action));
+      const current = methodStatuses[method] || (last?.event === "stage_started" ? "running" : job.strategy === "blue" ? last?.status || "queued" : finished ? "skipped" : "queued");
       return node("li", (methodNames.get(method) || method) + ": " + status(current));
     }));
     $("events").replaceChildren(...job.events.map(e => node("li",
       (actions[e.action || e.event] || "Этап") + ": " + status(e.status) + " · находок: " + e.findings_count +
       (e.message ? " · " + errorText(e.message) : ""))));
     if (["queued", "running"].includes(job.status)) { setTimeout(() => pollJob(id), 1000); return; }
-    sessionStorage.removeItem("activeJob"); $("start").disabled = false; $("scan-all").disabled = false;
+    sessionStorage.removeItem("activeJob"); $("start").disabled = false; updateStrategy();
     if (job.run_id) {
       $("open-result").hidden = false; $("open-result").onclick = () => openRun(job.run_id).catch(fail);
     }
     notify(job.error ? errorText(job.error) : job.result?.summary?.ui_banner || "Анализ: " + status(job.status));
     refreshChatRuns().catch(fail);
-  } catch (error) { sessionStorage.removeItem("activeJob"); $("start").disabled = false; $("scan-all").disabled = false; fail(error); }
+    loadBlueContexts().catch(fail);
+  } catch (error) { sessionStorage.removeItem("activeJob"); $("start").disabled = false; updateStrategy(); fail(error); }
 }
 async function refreshRuns() {
   const runs = (await api("/api/runs")).filter(run => run.benchmark_id === "juice-shop"); $("run-list").replaceChildren();
@@ -280,7 +340,7 @@ async function refreshRuns() {
     const card = node("article", undefined, "card");
     card.append(node("h2", run.benchmark_name || "Прямой запуск (старый формат)"),
       node("p", run.run_id, "muted"),
-      node("p", status(run.status) + " · находок: " + run.total + " · " + (run.mode || "—").toUpperCase() + " / " + orchestration(run.orchestration)),
+      node("p", status(run.status) + " · находок: " + run.total + " · " + (run.mode || "—").toUpperCase() + " / " + orchestration(run.orchestration) + (run.orchestration === "agent" ? " / " + strategyName(run.strategy) : "")),
       node("p", counts(run.by_severity)));
     const open = node("button", "Открыть запуск"); open.onclick = () => openRun(run.run_id).catch(fail);
     card.append(open); $("run-list").append(card);
@@ -376,6 +436,7 @@ function renderJuiceBenchmark(result) {
     ["Поддерживается сканером", result.supported],
     ["Обнаружено", result.detected],
     ["Проверено, не обнаружено", result.not_detected],
+    ["Не проверено в запуске", result.not_checked ?? (result.runtime_verified ? result.counts?.unavailable ?? null : null)],
     ["Не поддерживается", result.not_supported],
     ["Другие индикаторы", result.potential_indicators],
     ["Ошибок проверки", result.errors]
@@ -395,7 +456,7 @@ function renderJuiceBenchmark(result) {
   root.append(node("p", "Score Board на момент начала проверки: " + (result.scoreboard_solved === null ? "недоступен" : result.scoreboard_solved + " решено") + ". Это отдельный показатель приложения, не результат сканера.", "muted"));
   root.append(node("p", "Свидетельство сканера не означает выполнения задачи в Score Board. Находки без соответствия задаче показаны как возможные индикаторы. Общая полнота и точность обнаружения уязвимостей не заявляются.", "muted"));
   const filter = node("select");
-  for (const [value, label] of [["", "Все задания"], ["found", "Обнаружено"], ["not_found", "Не найдено"], ["not_supported", "Не поддерживается"], ["error", "Ошибки"]]) {
+  for (const [value, label] of [["", "Все задания"], ["found", "Обнаружено"], ["not_found", "Проверено, не найдено"], ["not_checked", "Не проверено"], ["not_supported", "Не поддерживается"], ["error", "Ошибки"]]) {
     const option = node("option", label); option.value = value; filter.append(option);
   }
   const filterLabel = node("label", "Показать задания"); filterLabel.append(filter); root.append(filterLabel);
@@ -405,7 +466,7 @@ function renderJuiceBenchmark(result) {
     not_supported:"Не поддерживается текущим сканером", error:"Ошибка выполнения"};
   const render = () => {
     list.replaceChildren();
-    const allowed = {found:["confirmed","potential"], not_found:["checked_not_detected","unavailable"],
+    const allowed = {found:["confirmed","potential"], not_found:["checked_not_detected"], not_checked:["unavailable"],
       not_supported:["not_supported"], error:["error"]}[filter.value];
     const cases = (result.cases || []).filter(item => !allowed || allowed.includes(item.status));
     for (const category of [...new Set(cases.map(item => item.category))].sort()) {
@@ -439,17 +500,37 @@ async function openRun(id) {
   selectedRun = id; allFindings = findings; rationales = run.llm_rationales || {};
   methodNames = new Map(catalog.map(method => [method.id, method.name_ru]));
   renderJuiceBenchmark(run.juice_shop_benchmark);
+  if (run.context_run_id && !$("benchmark-result").hidden) $("benchmark-result").append(node("p", "Показатели сохранённого запуска " + run.context_run_id + (run.evidence_context?.origin_started_at ? " · " + run.evidence_context.origin_started_at : "")));
   $("run-title").textContent = run.benchmark_name || "Прямой запуск";
   const demo = run.run_type === "demo";
-  $("brief").hidden = run.ai_brief_status === "skipped";
+  $("brief").hidden = run.orchestration !== "agent" && run.ai_brief_status === "skipped";
+  $("saved-plan").hidden = !run.research_plan && !run.blue_plan;
+  if (run.research_plan) {
+    $("saved-plan").replaceChildren(node("h2", "План исследования"), node("p", "Цель: " + run.research_goal), node("p", "Направления: " + run.research_plan.categories.map(categoryName).join(", ")));
+    const planned = node("ul");
+    for (const id of run.research_plan.method_ids) planned.append(node("li", methodNames.get(id) || id));
+    $("saved-plan").append(planned, node("p", "Ограничения: " + (run.research_plan.limitations.join("; ") || "не указаны")));
+    for (const result of run.verification_results || []) $("saved-plan").append(node("p", "Повторная проверка " + (methodNames.get(result.method_id) || result.method_id) + ": " + ({reproduced:"сигнал повторился", not_reproduced:"сигнал не повторился", error:"ошибка проверки"}[result.status] || result.status) + ". Это не доказывает эксплуатацию."));
+  }
+  if (run.blue_plan) {
+    $("saved-plan").replaceChildren(node("h2", "План Blue Team"), node("p", "Источник: " + run.context_run_id + (run.evidence_context?.origin_started_at ? " · " + run.evidence_context.origin_started_at : "")));
+    for (const [label, items] of [["Первопричины", run.blue_plan.root_causes], ["Исправления", run.blue_plan.fix_steps], ["Локальные регрессионные проверки", run.blue_plan.regression_checks], ["Ограничения", run.blue_plan.limitations]]) {
+      $("saved-plan").append(node("h3", label));
+      const list = node("ul");
+      for (const item of items || []) list.append(node("li", item));
+      $("saved-plan").append(list);
+    }
+    for (const result of run.verification_results || []) $("saved-plan").append(node("p", "Контроль " + (methodNames.get(result.method_id) || result.method_id) + ": " + status(result.status) + ". Проверка исправления исходного кода не выполнялась."));
+  }
   $("findings-panel").open = !demo;
   $("findings-panel-label").textContent = demo ? "Все находки (" + findings.length + ")" : "Найденные проблемы";
-  $("run-details").hidden = demo; $("method-results").hidden = demo;
+  $("run-details").hidden = demo; $("method-results").hidden = demo || run.strategy === "blue";
   $("run-details").open = false;
   $("demo-summary").hidden = !demo; $("demo-categories").hidden = !demo;
   if (demo) renderDemoResult(run, catalog);
   $("run-meta").replaceChildren(node("p", id, "muted"), node("p", run.ui_banner),
-    node("p", (run.mode || "—").toUpperCase() + " / " + orchestration(run.orchestration)),
+    node("p", (run.mode || "—").toUpperCase() + " / " + orchestration(run.orchestration) + (run.orchestration === "agent" ? " / " + strategyName(run.strategy) : "")),
+    ...(run.context_run_id ? [node("p", "Источник сохранённых находок: " + run.context_run_id + ".")] : []),
     node("p", "Серьёзность: " + counts(run.by_severity)),
     node("p", "Этапы: " + Object.entries(run.stages || {}).map(([k,v]) => (stages[k] || k) + ": " + status(v)).join(" · ")),
     node("p", "Предупреждения: " + ((run.warnings || []).map(errorText).join("; ") || "нет")),
@@ -458,10 +539,12 @@ async function openRun(id) {
   renderComponents($("run-meta"), run);
   const names = methodNames;
   const methodResults = run.method_results || [];
+  const blockedMethods = methodResults.filter(item => item.status === "approval_required");
+  if (blockedMethods.length) $("run-meta").append(node("p", "Активные методы остались в плане и не выполнялись: " + blockedMethods.map(item => names.get(item.id) || item.id).join(", ")));
   const technical = node("details");
   technical.append(node("summary", "Технический лог методов · " + methodResults.filter(item => item.status === "completed").length + " / " + (run.selected_methods?.length || methodResults.length) + " выполнено"));
   for (const item of methodResults) technical.append(node("p", (names.get(item.id) || item.id) + " · " + status(item.status) + " · находок: " + item.findings_count));
-  for (const id of (run.selected_methods || []).filter(id => !methodResults.some(item => item.id === id))) technical.append(node("p", (names.get(id) || id) + " · пропущено или не удалось выполнить"));
+  if (run.strategy !== "blue") for (const id of (run.selected_methods || []).filter(id => !methodResults.some(item => item.id === id))) technical.append(node("p", (names.get(id) || id) + " · пропущено или не удалось выполнить"));
   $("method-results").replaceChildren(technical);
   if (run.benchmark_evaluation_partial) $("method-results").append(node("small", "Учебный эталон целиком не сравнивается при выборочной проверке."));
   if (run.benchmark_evaluation) {
@@ -470,7 +553,8 @@ async function openRun(id) {
       node("p", "Ожидалось: " + b.expected_count + " · обнаружено: " + b.detected_expected_count + " · пропущено: " + b.missed_findings.length + " · вне эталона: " + b.unexpected_findings.length),
       node("small", "Это покрытие учебных примеров, а не показатель точности для реальных продуктов."));
   }
-  renderBrief($("brief"), run.ai_brief || {status:run.ai_brief_status});
+  renderBrief($("brief"), run.ai_brief || {status:run.ai_brief_status}, run.orchestration === "agent");
+  renderReferenceMaterial(run.evidence_context);
   $("trace").replaceChildren();
   for (const entry of run.trace || []) {
     const row = node("article", undefined, "card");
@@ -523,8 +607,28 @@ function findingDetail(f) {
   explain.onclick = () => selectChatContext(selectedRun, f.id).catch(fail);
   el.append(explain); el.scrollIntoView({behavior:"smooth", block:"nearest"});
 }
-function renderBrief(el, brief) {
-  el.replaceChildren(node("h2", "Итог ИИ"));
+function renderReferenceMaterial(context) {
+  const panel = $("reference-material");
+  const references = context?.references || [];
+  panel.hidden = !references.length;
+  panel.replaceChildren(node("h2", "Справочные источники"));
+  for (const reference of references) {
+    const card = node("details");
+    card.append(node("summary", reference.id + " · " + reference.title),
+      node("p", reference.guidance), node("p", reference.control));
+    if (/^https:\/\/(?:cwe\.mitre\.org\/data\/definitions\/\d+\.html|top10\.owasp\.org\/2025\/)$/u.test(reference.url)) {
+      const link = node("a", "Открыть источник");
+      link.href = reference.url;
+      link.rel = "noopener noreferrer";
+      link.target = "_blank";
+      card.append(link);
+    }
+    panel.append(card);
+  }
+}
+
+function renderBrief(el, brief, agent = false) {
+  el.replaceChildren(node("h2", agent ? "Ответ ИИ-агента" : "Итог ИИ"));
   if (!brief.headline) {
     el.append(node("p", "Итог ИИ: " + status(brief.status)), node("small", "Доступность результатов сканеров и обычного отчёта указана в статусах этапов выше."));
     return;
@@ -533,7 +637,12 @@ function renderBrief(el, brief) {
   if (brief.top_findings?.length) {
     el.append(node("h3", "Главные находки"));
     const findings = node("ul");
-    for (const item of brief.top_findings) findings.append(node("li", item.finding_id + " — " + item.why_it_matters));
+    for (const item of brief.top_findings) {
+      const row = node("li", item.finding_id + " — " + item.why_it_matters + " ");
+      const finding = allFindings.find(f => f.id === item.finding_id);
+      if (finding) { const evidence = node("button", "Свидетельство"); evidence.type = "button"; evidence.onclick = () => findingDetail(finding); row.append(evidence); }
+      findings.append(row);
+    }
     el.append(findings);
   }
   if (brief.recommended_next_steps?.length) {
@@ -716,6 +825,6 @@ $("chat-form").onsubmit = event => {
   event.preventDefault(); if (chatBusy) return;
   const message = $("chat-message").value; $("chat-message").value = ""; sendChat({message}, message);
 };
-llmControls(); loadBenchmarks().catch(fail); refreshChatRuns().catch(fail);
+llmControls(); loadBenchmarks().then(loadBlueContexts).catch(fail); refreshChatRuns().catch(fail);
 api("/api/llm").then(displayLLM).catch(fail);
 const restored = sessionStorage.getItem("activeJob"); if (restored) watchJob(restored);

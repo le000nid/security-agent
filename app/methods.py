@@ -197,6 +197,9 @@ class CheckMethod(BaseModel):
         self, benchmark: Benchmark | None = None, mode: Mode | None = None
     ) -> dict:
         data = self.model_dump(mode="json", exclude={"scanner_ref"})
+        from app.agent.network_policy import execution_policy
+
+        data["agent_execution_policy"] = execution_policy(self.id)
         data["implementation"] = self.tool
         data["detector_status"] = (
             "controlled"

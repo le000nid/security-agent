@@ -3,23 +3,39 @@
 
 def run_banner(run: dict) -> str:
     stages = run.get("stages", {})
-    parts = [f"Найдено проблем: {run.get('total', 0)}."]
+    parts = [
+        f"Находок в сохранённом контексте: {run.get('total', 0)}."
+        if run.get("strategy") == "blue"
+        else f"Найдено проблем: {run.get('total', 0)}."
+    ]
     labels = {"sast": "SAST", "dast": "DAST", "report": "Обычный отчёт"}
     for key, label in labels.items():
         if stages.get(key) == "failed":
             parts.append(f"{label}: ошибка этапа.")
+    agent = run.get("orchestration") == "agent"
     if run.get("status") == "failed":
         parts.append(
-            "Запуск завершился с ошибкой; доступны только сохранённые результаты."
+            "ИИ-агент не завершил исследование; доступны только сохранённые результаты."
+            if agent
+            else "Запуск завершился с ошибкой; доступны только сохранённые результаты."
         )
     elif run.get("status") == "completed_with_warnings":
-        parts.append("Анализ завершён с предупреждениями.")
-    else:
         parts.append(
-            "Анализ завершён."
-            if run.get("status") == "completed"
-            else "Анализ выполняется."
+            "Агентный анализ завершён частично."
+            if agent
+            else "Инструментальный анализ завершён с предупреждениями."
         )
+    else:
+        if run.get("status") != "completed":
+            parts.append("Анализ выполняется.")
+        elif agent and stages.get("ai_brief") == "completed":
+            parts.append(
+                "Blue Team проанализировала сохранённые результаты."
+                if run.get("strategy") == "blue"
+                else "Red Team выполнила исследование."
+            )
+        else:
+            parts.append("Выполнено только инструментальное сканирование.")
     if run.get("llm_enabled") is False:
         parts.append("ИИ отключён. Обогащение и итог ИИ пропущены.")
     else:
