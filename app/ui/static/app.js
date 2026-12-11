@@ -334,7 +334,17 @@ async function pollJob(id) {
   } catch (error) { sessionStorage.removeItem("activeJob"); $("start").disabled = false; updateStrategy(); fail(error); }
 }
 async function refreshRuns() {
-  const runs = (await api("/api/runs")).filter(run => run.benchmark_id === "juice-shop"); $("run-list").replaceChildren();
+  const list = $("run-list"), refresh = $("refresh-runs");
+  if (refresh.disabled) return;
+  const loading = node("p", "Загружаем историю…");
+  loading.setAttribute("role", "status");
+  if (!list.childElementCount) list.append(loading);
+  list.setAttribute("aria-busy", "true");
+  refresh.disabled = true;
+  let runs;
+  try { runs = (await api("/api/runs")).filter(run => run.benchmark_id === "juice-shop"); }
+  finally { refresh.disabled = false; list.removeAttribute("aria-busy"); loading.remove(); }
+  list.replaceChildren();
   if (!runs.length) { $("run-list").append(node("p", "Сохранённых запусков пока нет. Начните со сканирования.")); return; }
   for (const run of runs) {
     const card = node("article", undefined, "card");
@@ -451,7 +461,7 @@ function renderJuiceBenchmark(result) {
     const measured = result.detected + result.not_detected;
     const coverage = node("progress"); coverage.max = result.supported; coverage.value = measured;
     root.append(node("p", "Проверено поддерживаемых: " + measured + " / " + result.supported), coverage,
-      node("p", "Обнаружено среди проверенных: " + result.detected + " / " + measured));
+      node("p", measured ? "Обнаружено среди проверенных: " + result.detected + " / " + measured : "В этом запуске поддерживаемые задания не проверялись."));
   }
   root.append(node("p", "Score Board на момент начала проверки: " + (result.scoreboard_solved === null ? "недоступен" : result.scoreboard_solved + " решено") + ". Это отдельный показатель приложения, не результат сканера.", "muted"));
   root.append(node("p", "Свидетельство сканера не означает выполнения задачи в Score Board. Находки без соответствия задаче показаны как возможные индикаторы. Общая полнота и точность обнаружения уязвимостей не заявляются.", "muted"));
