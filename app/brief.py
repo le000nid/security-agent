@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.config import ReportLanguage, ReportTone, Settings
+from app.knowledge import ground_cwe_mentions
 from app.llm import OpenAICompatibleClient
 from app.llm_output import LLMError, validate_output
 from app.safe_logging import redact, redact_data
@@ -243,7 +244,9 @@ def generate_ai_brief(
         )
         + " Keep technical titles and finding IDs unchanged."
     )
-    user = json.dumps(brief_input(state), ensure_ascii=False)
+    payload = brief_input(state)
+    references = payload["observation_context"]["references"]
+    user = json.dumps(payload, ensure_ascii=False)
     kind = "normal"
     truncation_used = repair_used = False
     issues = []
@@ -276,6 +279,18 @@ def generate_ai_brief(
                 raise LLMError("brief", "duplicate_finding_id")
             if set(ids) - {f.id for f in state.findings}:
                 raise LLMError("brief", "unknown_finding_id")
+            for key in ("headline", "overall_summary", "limitations", "closing_line"):
+                setattr(
+                    brief, key, ground_cwe_mentions(getattr(brief, key), references)
+                )
+            for item in brief.top_findings:
+                item.why_it_matters = ground_cwe_mentions(
+                    item.why_it_matters, references
+                )
+            brief.recommended_next_steps = [
+                ground_cwe_mentions(step, references)
+                for step in brief.recommended_next_steps
+            ]
             return brief
         except LLMError as exc:
             diagnostic.error_code = exc.code

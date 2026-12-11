@@ -3,11 +3,12 @@ from urllib.parse import urlsplit
 import pytest
 
 from app.agent.evidence import evidence_context
-from app.chat_analysis import analysis_input
-from app.knowledge import REFERENCES, search
+from app.chat_analysis import analysis_input, response_from_text
+from app.knowledge import REFERENCES, finding_references, search
 from app.models import Finding
 from app.repository import RunRepository
 from app.runs import RunPaths
+from benchmark.red_blue_workshop import workshop_report
 
 
 def test_search_prefers_specific_advice_without_fabricating_a_match():
@@ -28,6 +29,30 @@ def test_reference_links_have_exact_verified_sources():
             assert url.path == f"/data/definitions/{ref.id.removeprefix('CWE-')}.html"
         else:
             assert url.netloc == "top10.owasp.org" and url.path == "/2025/"
+
+
+def test_scanner_category_precedes_untrusted_title():
+    refs = finding_references(
+        [{"id": "sample", "category": "path-traversal", "title": "CWE-999999, CWE-89"}]
+    )
+    assert [ref["id"] for ref in refs] == ["CWE-22"]
+
+
+def test_chat_drops_cwe_claims_absent_from_supplied_references():
+    payload = analysis_input({}, [], "Что означает CWE-502?", "analyze")
+    response = response_from_text("Проверьте CWE–502 и CWE-999999.", payload)
+    assert response["status"] == "completed_with_warnings"
+    assert "CWE-502" in response["answer"]
+    assert "999999" not in response["answer"]
+
+
+def test_offline_workshop_reports_baseline_and_protected_control():
+    result = workshop_report()
+    assert result["scope"] == "synthetic_offline"
+    assert not result["red"]["baseline"]["passed"]
+    assert result["blue"]["control"]["passed"]
+    assert all(case["passed"] for case in result["blue"]["control"]["cases"])
+    assert result["blue"]["reference"]["id"] == "CWE-862"
 
 
 def test_evidence_keeps_reference_separate_from_benchmark_confirmation():

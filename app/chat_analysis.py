@@ -6,7 +6,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.config import Settings
-from app.knowledge import finding_references, search
+from app.knowledge import finding_references, ground_cwe_mentions, search
 from app.llm_output import ChatResponseTruncated
 from app.safe_logging import redact, redact_data
 
@@ -363,8 +363,12 @@ def grounded_result(data: dict, payload: dict) -> dict:
 
     def guard(text):
         nonlocal corrected
+        grounded = ground_cwe_mentions(
+            text, payload.get("references", []) + payload.get("question_references", [])
+        )
+        corrected |= grounded != text
         # Preserve original formatting when no contradiction is detected.
-        sentences = re.split(r"((?<=[.!?])\s+|\n+)", text)
+        sentences = re.split(r"((?<=[.!?])\s+|\n+)", grounded)
         result = []
         for sentence in sentences:
             if (

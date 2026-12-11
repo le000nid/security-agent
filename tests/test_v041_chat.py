@@ -85,6 +85,25 @@ def test_analyst_references_are_application_owned(web, service):
     assert llm.connectivity == "available" and fake.complete_text.call_count == 1
 
 
+def test_model_cannot_create_instrumental_scan_proposal(web):
+    client, app, llm = web
+    fake = Mock()
+    fake.complete_json.return_value = json.dumps(
+        {
+            "intent": "START_SCAN",
+            "benchmark_id": "juice-shop",
+            "orchestration": "scan",
+        }
+    )
+    llm.client, llm.connectivity = fake, "available"
+    app.state.jobs.start = Mock()
+    response = client.post("/api/chat", json={"message": "Сопоставь результаты"})
+    assert response.status_code == 200
+    assert "proposal" not in response.json()
+    fake.complete_json.assert_called_once()
+    app.state.jobs.start.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "kind,error,health",
     [
