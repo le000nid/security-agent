@@ -4,6 +4,7 @@ import json
 
 from app.knowledge import search
 from benchmark import blue_after, blue_before
+from benchmark.compare_exercises import compare_exercises
 from vega.common.workshops.access_control import evaluate_access_control
 
 
@@ -71,16 +72,19 @@ def source_regressions() -> list[dict]:
 def workshop_report() -> dict:
     """Red reads fixed observations. Blue evaluates the protected training model."""
     reference = search("CWE-862", limit=1)[0]
+    baseline = evaluate_access_control(reference=True)
+    control = evaluate_access_control()
     return {
         "scope": "synthetic_offline",
         "red": {
             "role": "analyze_saved_observations",
-            "baseline": evaluate_access_control(reference=True),
+            "baseline": baseline,
             "interpretation": "Проверьте, где сервер связывает право с владельцем записи.",
         },
         "blue": {
             "role": "verify_defensive_policy",
-            "control": evaluate_access_control(),
+            "control": control,
+            "comparison": compare_exercises(baseline, control),
             "source_regressions": source_regressions(),
             "recommendation": reference.guidance,
             "reference": {"id": reference.id, "url": reference.url},
