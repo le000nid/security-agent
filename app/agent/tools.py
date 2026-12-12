@@ -10,7 +10,7 @@ from types import MappingProxyType
 import yaml
 
 from app.agent.models import Action, AgentState, Status, ToolResult
-from app.agent.network_policy import PASSIVE_HTTP_METHODS
+from app.agent.network_policy import PASSIVE_HTTP_METHODS, validate_passive_templates
 from app.agent.reporting import write_reports
 from app.agent.validator import STAGES, ActionValidator
 from app.brief import generate_ai_brief
@@ -131,10 +131,12 @@ class ToolRegistry:
         ]
         raw = self.paths.logs / "raw_nuclei_verify.jsonl"
         try:
+            template_ids = (method_id.removeprefix("dast:"),)
+            validate_passive_templates(template_ids)
             run_nuclei(
                 target,
                 raw,
-                template_ids=(method_id.removeprefix("dast:"),),
+                template_ids=template_ids,
                 timeout_seconds=60,
             )
             repeated = parse_nuclei_jsonl(raw)
@@ -207,6 +209,7 @@ class ToolRegistry:
                 return ToolResult(
                     tool=Action.RUN_DAST, success=True, status=Status.SKIPPED
                 )
+            validate_passive_templates(selected)
             return self._scan_http(state, selected, [])
 
         selected = tuple(

@@ -369,6 +369,13 @@ function renderComponents(el, run) {
   el.append(node("p", "Planner: " + status(p.status) + " · запросов: " + p.requests + " · отклонённых ответов: " + p.failures),
     node("p", "Обогащение: " + status(e.status) + " · успешно: " + e.completed + " из " + e.requested + " · ошибок: " + e.failed),
     node("p", "Итог ИИ: " + status(b.status) + (b.error_code ? " · " + errorText(b.error_code) : "")));
+  const usage = run.llm_usage?.total;
+  if (usage?.requests > 0) {
+    const observed = [usage.prompt_tokens, usage.completion_tokens, usage.total_tokens].some(value => value > 0);
+    el.append(node("p", "Запросов LLM: " + usage.requests + (observed
+      ? " · токены по данным провайдера: вход " + (usage.prompt_tokens || "—") + ", выход " + (usage.completion_tokens || "—")
+      : " · данные о токенах недоступны")));
+  }
   if (b.attempts?.length) {
     const detail = node("details"); detail.append(node("summary", "Безопасная диагностика AI Brief"));
     for (const attempt of b.attempts) {
