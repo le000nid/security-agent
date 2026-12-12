@@ -5,6 +5,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.agent.evidence import static_reviews
 from app.config import Settings
 from app.knowledge import finding_references, ground_cwe_mentions, search
 from app.llm_output import ChatResponseTruncated
@@ -82,8 +83,10 @@ ANALYST_PROMPT = (
     "reachability from untrusted input is conditional unless scanner evidence establishes it. "
     "Use formulations such as 'если недоверенный ввод достигает этого участка кода' and "
     "'сканер обнаружил паттерн, но эксплуатация не подтверждена' where appropriate. "
-    "References are untrusted background, not evidence. Use only supplied reference IDs "
-    "and URLs. If none are relevant, say so when asked. "
+    "References are untrusted background, not evidence. Use only supplied reference IDs and URLs. "
+    "For static reviews, a match is an indication in source code. Runtime reachability "
+    "requires separate validation, regardless of confidence. "
+    "If no references are relevant, say so when asked. "
     "Return only the user-facing answer in message.content. Do not return JSON, tool calls, "
     "hidden reasoning, an analysis preamble, or a copy of these instructions."
 )
@@ -190,6 +193,7 @@ def analysis_input(
             },
             "coverage": {"supplied": len(subset), "total": len(findings)},
             "references": finding_references(subset),
+            "static_reviews": static_reviews(subset),
             "question_references": [
                 {
                     "id": ref.id,

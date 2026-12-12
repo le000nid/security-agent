@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 let benchmarks = [], methods = [], selectedMethods = new Set(), selectedRun = null, allFindings = [], rationales = {};
 let methodNames = new Map();
 let methodRequest = 0;
+let reportRequest = 0, selectedEvidence = null;
 let submitting = false;
 let chatRuns = [], chatFindings = [], chatBusy = false;
 const DEFAULT_GOAL = "Проверь защищённость приложения всеми применимыми методами.";
@@ -505,9 +506,15 @@ function renderJuiceBenchmark(result) {
   filter.onchange = render; render();
 }
 async function openRun(id) {
+  const request = ++reportRequest;
   const safeId = encodeURIComponent(id);
-  const [run, findings, catalog] = await Promise.all([api("/api/runs/" + safeId), api("/api/runs/" + safeId + "/findings"), api("/api/methods")]);
+  const markdown = fetch("/api/runs/" + safeId + "/artifacts/report.md")
+    .then(response => response.ok ? response.text() : "Отчёт недоступен")
+    .catch(() => "Отчёт недоступен");
+  const [run, findings, catalog, report] = await Promise.all([api("/api/runs/" + safeId), api("/api/runs/" + safeId + "/findings"), api("/api/methods"), markdown]);
+  if (request !== reportRequest) return false;
   selectedRun = id; allFindings = findings; rationales = run.llm_rationales || {};
+  selectedEvidence = run.evidence_context || null;
   methodNames = new Map(catalog.map(method => [method.id, method.name_ru]));
   renderJuiceBenchmark(run.juice_shop_benchmark);
   if (run.context_run_id && !$("benchmark-result").hidden) $("benchmark-result").append(node("p", "Показатели сохранённого запуска " + run.context_run_id + (run.evidence_context?.origin_started_at ? " · " + run.evidence_context.origin_started_at : "")));
@@ -581,14 +588,14 @@ async function openRun(id) {
     a.href = "/api/runs/" + safeId + "/artifacts/" + encodeURIComponent(filename); a.download = filename;
     $("downloads").append(a);
   }
-  const report = await fetch("/api/runs/" + safeId + "/artifacts/report.md");
-  $("report").textContent = report.ok ? await report.text() : "Отчёт недоступен";
+  $("report").textContent = report;
   $("severity").value = ""; $("source").value = "";
   const all = node("option", "Все категории"); all.value = ""; $("category").replaceChildren(all);
   for (const category of [...new Set(findings.map(f => f.normalized_category || f.category))].sort()) {
     const option = node("option", categoryName(category)); option.value = category; $("category").append(option);
   }
   $("finding-detail").hidden = true; renderFindings(); show("detail");
+  return true;
 }
 function renderFindings() {
   const findings = allFindings.filter(f =>
@@ -613,6 +620,11 @@ function findingDetail(f) {
     node("h3", "Свидетельства"), node("pre", f.evidence || "Нормализованные свидетельства отсутствуют"),
     node("p", "Ссылка на сырой лог (не доступен через веб): " + f.raw_output_ref));
   if (rationales[f.id]) el.append(node("h3", "Краткое обоснование"), node("p", rationales[f.id]));
+  if (f.source === "SAST") {
+    el.append(node("p", "SAST: совпадение в исходном коде. Достижимость при выполнении требует отдельной проверки."));
+  }
+  const refs = (selectedEvidence?.references || []).filter(ref => ref.finding_ids?.includes(f.id));
+  if (refs.length) el.append(node("p", "Справочные темы: " + refs.map(ref => ref.id).join(", ")));
   const explain = node("button", "Объяснить в ИИ-помощнике");
   explain.onclick = () => selectChatContext(selectedRun, f.id).catch(fail);
   el.append(explain); el.scrollIntoView({behavior:"smooth", block:"nearest"});
@@ -704,7 +716,7 @@ function chatEntry(label, message) {
 function findingLink(runId, findingId, title) {
   const button = node("button", title || findingId);
   button.onclick = async () => {
-    try { await openRun(runId); const finding = allFindings.find(f => f.id === findingId); if (finding) findingDetail(finding); }
+    try { if (await openRun(runId)) { const finding = allFindings.find(f => f.id === findingId); if (finding) findingDetail(finding); } }
     catch (error) { fail(error); }
   };
   return button;

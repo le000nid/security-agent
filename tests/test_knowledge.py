@@ -55,6 +55,46 @@ def test_offline_workshop_reports_baseline_and_protected_control():
     assert result["blue"]["reference"]["id"] == "CWE-862"
 
 
+def test_same_contracts_verify_source_changes_in_two_models():
+    cases = workshop_report()["blue"]["source_regressions"]
+    assert {case["model"] for case in cases} == {"order-service", "public-directory"}
+    for model in cases:
+        assert model["verified"]
+        assert [control["before_passed"] for control in model["controls"]] == [
+            True,
+            False,
+        ]
+        assert all(control["after_passed"] for control in model["controls"])
+
+
+def test_static_match_metadata_is_grounded_without_forwarding_source():
+    finding = Finding(
+        id="static",
+        title="Static path rule",
+        source="SAST",
+        tool="semgrep",
+        confidence="high",
+        category="path-traversal",
+        evidence="PRIVATE_MATCH_TEXT",
+        location="PRIVATE_PATH.py:12",
+        raw_output_ref="PRIVATE_LOG",
+    )
+    context = evidence_context([finding], None, None)
+    chat = analysis_input({}, [finding.model_dump()], "Что найдено?", "analyze")
+    expected = [
+        {
+            "finding_id": "static",
+            "scanner": "semgrep",
+            "confidence": "high",
+            "match_recorded": True,
+            "runtime_verified": False,
+        }
+    ]
+    assert context["static_reviews"] == chat["static_reviews"] == expected
+    assert context["references"][0]["id"] == "CWE-22"
+    assert "PRIVATE_" not in str(chat)
+
+
 def test_evidence_keeps_reference_separate_from_benchmark_confirmation():
     finding = Finding(
         id="item",

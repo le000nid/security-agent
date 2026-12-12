@@ -3,7 +3,69 @@
 import json
 
 from app.knowledge import search
+from benchmark import blue_after, blue_before
 from vega.common.workshops.access_control import evaluate_access_control
+
+
+def source_regressions() -> list[dict]:
+    """Run the same contracts on both versions of each pure Python model."""
+    scenarios = (
+        (
+            "order-service",
+            (
+                (
+                    "owner_keeps_access",
+                    lambda source: source.read_order("a", "a", "open"),
+                    "open",
+                ),
+                (
+                    "other_user_denied",
+                    lambda source: source.read_order("b", "a", "open"),
+                    "DENIED",
+                ),
+            ),
+        ),
+        (
+            "public-directory",
+            (
+                (
+                    "name_visible",
+                    lambda source: source.public_profile("Ada", "ada@example.test").get(
+                        "name"
+                    ),
+                    "Ada",
+                ),
+                (
+                    "contact_is_private",
+                    lambda source: (
+                        "email" in source.public_profile("Ada", "ada@example.test")
+                    ),
+                    False,
+                ),
+            ),
+        ),
+    )
+    results = []
+    for model, checks in scenarios:
+        controls = []
+        for check, observe, expected in checks:
+            before, after = observe(blue_before), observe(blue_after)
+            controls.append(
+                {
+                    "id": check,
+                    "before_passed": before == expected,
+                    "after_passed": after == expected,
+                }
+            )
+        results.append(
+            {
+                "model": model,
+                "controls": controls,
+                "verified": any(not case["before_passed"] for case in controls)
+                and all(case["after_passed"] for case in controls),
+            }
+        )
+    return results
 
 
 def workshop_report() -> dict:
@@ -19,6 +81,7 @@ def workshop_report() -> dict:
         "blue": {
             "role": "verify_defensive_policy",
             "control": evaluate_access_control(),
+            "source_regressions": source_regressions(),
             "recommendation": reference.guidance,
             "reference": {"id": reference.id, "url": reference.url},
         },
@@ -26,5 +89,15 @@ def workshop_report() -> dict:
     }
 
 
+def main() -> int:
+    report = workshop_report()
+    print(json.dumps(report, ensure_ascii=True, indent=2))
+    blue = report["blue"]
+    return int(
+        not blue["control"]["passed"]
+        or not all(item["verified"] for item in blue["source_regressions"])
+    )
+
+
 if __name__ == "__main__":
-    print(json.dumps(workshop_report(), ensure_ascii=True, indent=2))
+    raise SystemExit(main())

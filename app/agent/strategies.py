@@ -36,6 +36,8 @@ BLUE_PROMPT = (
     "targets, tools, or claims of exploitation. List likely root causes, concrete "
     "fix steps and safe regression checks. Prioritize observed severity and corroborated "
     "evidence. Label root causes as hypotheses unless evidence establishes them. "
+    "For static reviews, separate scanner confidence from runtime reachability and "
+    "propose checks of trusted input boundaries without assuming a reachable path. "
     "Reference material is background only; cite only supplied CWE IDs. "
     "Choose at most one supplied verification "
     "method ID or null. The check repeats an existing reviewed local scanner "

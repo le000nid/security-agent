@@ -6,6 +6,21 @@ from app.knowledge import finding_references
 from app.models import Finding, finding_sort_key
 
 
+def static_reviews(findings: list[dict]) -> list[dict]:
+    """Project a static match without source text, paths or scanner log content."""
+    return [
+        {
+            "finding_id": finding["id"],
+            "scanner": finding["tool"],
+            "confidence": finding.get("confidence", "unknown"),
+            "match_recorded": bool(finding.get("evidence")),
+            "runtime_verified": False,
+        }
+        for finding in findings[:50]
+        if finding.get("source") == "SAST"
+    ]
+
+
 def evidence_context(
     findings: list[Finding], benchmark: dict | None, origin_run_id: str | None
 ) -> dict:
@@ -28,6 +43,7 @@ def evidence_context(
         except ValueError:
             pass
     ordered = sorted(findings, key=finding_sort_key)
+    sample = [finding.model_dump() for finding in ordered[:50]]
     return {
         "origin_run_id": origin_run_id,
         "origin_started_at": recorded_at,
@@ -42,8 +58,7 @@ def evidence_context(
             for finding in ordered[:50]
         ],
         "observations_total": len(findings),
-        "references": finding_references(
-            [finding.model_dump() for finding in ordered[:50]]
-        ),
+        "references": finding_references(sample),
+        "static_reviews": static_reviews(sample),
         "exploitation_verified": False,
     }
