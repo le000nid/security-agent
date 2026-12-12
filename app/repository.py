@@ -51,7 +51,8 @@ class RunRepository:
             if filename.endswith(".json"):
                 # Redact decoded values, never encoded JSON syntax.
                 return json.dumps(redact_data(json.loads(content)), ensure_ascii=False)
-            return redact(content)
+            # Keep rendered Markdown stable across Windows and POSIX artifacts.
+            return redact(content.replace("\r\n", "\n"))
         except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
             raise ValueError("run_unreadable") from None
 

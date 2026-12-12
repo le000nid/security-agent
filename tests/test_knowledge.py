@@ -144,3 +144,13 @@ def test_repository_rejects_malformed_and_oversized_saved_artifacts(
     artifact.write_text('{"total": 0}', encoding="utf-8")
     with pytest.raises(ValueError, match="run_unreadable"):
         repository.text(paths.run_id, "summary.json")
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_repository_serves_identical_markdown_on_windows_and_posix(tmp_path, line_end):
+    paths = RunPaths.create(tmp_path)
+    expected = "# Report  \n\nLast line\n"
+    (paths.reports / "report.md").write_bytes(
+        expected.replace("\n", line_end).encode("utf-8")
+    )
+    assert RunRepository(tmp_path).text(paths.run_id, "report.md") == expected
