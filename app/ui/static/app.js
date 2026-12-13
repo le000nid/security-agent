@@ -403,13 +403,13 @@ async function refreshRuns() {
   list.setAttribute("aria-busy", "true");
   refresh.disabled = true;
   let runs;
-  try { runs = (await api("/api/runs")).filter(run => run.benchmark_id === "juice-shop"); }
+  try { runs = (await api("/api/runs")).filter(run => run.benchmark_id === "juice-shop" || run.mode === "sast"); }
   finally { refresh.disabled = false; list.removeAttribute("aria-busy"); loading.remove(); }
   list.replaceChildren();
   if (!runs.length) { $("run-list").append(node("p", "Сохранённых запусков пока нет. Начните со сканирования.")); return; }
   for (const run of runs) {
     const card = node("article", undefined, "card");
-    card.append(node("h2", run.benchmark_name || "Прямой запуск (старый формат)"),
+    card.append(node("h2", run.benchmark_name || (run.mode === "sast" ? "Локальный анализ исходников" : "Прямой запуск")),
       node("p", run.run_id, "muted"),
       node("p", status(run.status) + " · находок: " + run.total + " · " + (run.mode || "—").toUpperCase() + " / " + orchestration(run.orchestration) + (run.orchestration === "agent" ? " / " + strategyName(run.strategy) : "")),
       node("p", counts(run.by_severity)));
