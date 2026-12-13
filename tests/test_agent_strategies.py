@@ -4,6 +4,7 @@ import json
 import re
 from threading import Event
 from time import monotonic
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 
 from app.agent.models import AgentState, Status
 from app.agent.reporting import finalize
+from app.chat import ChatLLM
 from app.config import Settings
 from app.llm import LLMUsage
 from app.llm_output import LLMError
@@ -273,7 +275,13 @@ def test_red_blue_red_switch_has_separate_context(tmp_path, monkeypatch):
 def test_blue_api_contract_and_saved_result(tmp_path, monkeypatch):
     parent = saved_red_run(tmp_path)
     runner = service(tmp_path, monkeypatch, StrategyClient())
-    app = create_app(runs_dir=runner.runs_dir, service=runner)
+    assistant = ChatLLM()
+    assistant.client = Mock()
+    assistant.client.complete_text.return_value = (
+        "Сохранённое наблюдение требует проверки."
+    )
+    assistant.connectivity = "available"
+    app = create_app(runs_dir=runner.runs_dir, service=runner, llm=assistant)
     with TestClient(app, base_url="http://localhost") as web:
         token = re.search(r'name="csrf-token" content="([^"]+)"', web.get("/").text)[1]
         web.headers["X-CSRF-Token"] = token
@@ -303,3 +311,17 @@ def test_blue_api_contract_and_saved_result(tmp_path, monkeypatch):
         detail = web.get(f"/api/runs/{job['run_id']}").json()
         assert detail["strategy"] == "blue"
         assert detail["context_run_id"] == parent
+        reply = web.post(
+            "/api/chat",
+            json={
+                "run_id": job["run_id"],
+                "message": "Что осталось проверить после защитного анализа?",
+            },
+        )
+        assert reply.status_code == 200 and reply.json()["run_id"] == job["run_id"]
+        context = json.loads(assistant.client.complete_text.call_args.args[1])
+        assert context["run"]["strategy"] == "blue"
+        assert context["run"]["context_run_id"] == parent
+        assert [item["id"] for item in context["findings"]] == ["observed-1"]
+        assistant.client.complete_json.assert_not_called()
+        assert web.get(f"/api/runs/{job['run_id']}").json() == detail

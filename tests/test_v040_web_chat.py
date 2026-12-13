@@ -479,9 +479,8 @@ def test_llm_chat_schema_dynamic_metadata_and_failure_latch(web):
     }
     assert "target_url" not in call.args[1] and "source_path" not in call.args[1]
     fake.complete_json.return_value = '{"intent":"START_SCAN","command":"evil"}'
-    assert (
-        client.post("/api/chat", json={"message": "untrusted text"}).status_code == 400
-    )
+    invalid = client.post("/api/chat", json={"message": "untrusted text"})
+    assert invalid.status_code == 200 and "proposal" not in invalid.json()
     client.post("/api/chat", json={"message": "untrusted again"})
     assert fake.complete_json.call_count == 3
     assert llm.connectivity == "available"

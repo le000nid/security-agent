@@ -68,6 +68,8 @@ const errors = {
   chat_response_truncated:"Ответ ИИ достиг ограничения длины. Полезная часть сохранена, можно продолжить готовым действием.",
   chat_json_invalid:"ИИ вернул некорректный JSON. Подключение сохранено.",
   chat_schema_invalid:"Ответ ИИ не прошёл проверку структуры или ссылок на находки. Подключение сохранено.",
+  chat_response_empty:"Модель не вернула текст после повторного запроса.",
+  chat_response_refused:"Модель отказалась отвечать.",
   chat_context_mismatch:"Контекст ответа не совпал с выбранным запуском или находкой.",
   comparison_incomplete:"Нужны два полных отчёта. Для HTTP требуется подтверждённая версия Juice Shop, для SAST — отпечатки исходников, правил и набора просмотренных файлов.",
   comparison_mismatch:"Отчёты выполнены в разных условиях: проверьте стенд, версию, режим и набор методов.",
@@ -359,15 +361,7 @@ async function startScan(ids, kind = "agent", combine = false) {
     const strategy = agent ? $("strategy").value : "red";
     if (strategy === "red" && !ids.length) throw new Error(errorText("methods_required"));
     if (strategy === "blue" && !$("blue-context").value) throw new Error(errorText("blue_context_required"));
-    if (agent) {
-      const connection = await api("/api/llm/check", {});
-      displayLLM(connection);
-      if (connection.connectivity !== "available") {
-        $("scan-only").hidden = false;
-        throw new Error("LLM недоступна. Проверьте подключение или явно запустите проверку без ИИ.");
-      }
-    }
-    const job = await api("/api/scans", {
+    const request = {
       benchmark_id:$("benchmark").value, orchestration:kind, strategy,
       context_run_id:strategy === "blue" ? $("blue-context").value : null,
       verify_defenses:strategy === "blue" && $("verify-defenses").checked,
@@ -376,7 +370,16 @@ async function startScan(ids, kind = "agent", combine = false) {
       llm_enabled:agent, include_evidence_in_llm:agent && $("evidence").checked,
       report_tone:$("tone").value, report_language:$("language").value,
       research_goal:agent ? ($("research-goal").value.trim() || (strategy === "blue" ? BLUE_GOAL : DEFAULT_GOAL)) : null
-    });
+    };
+    if (agent) {
+      const connection = await api("/api/llm/check", {});
+      displayLLM(connection);
+      if (connection.connectivity !== "available") {
+        $("scan-only").hidden = false;
+        throw new Error("LLM недоступна. Проверьте подключение или явно запустите проверку без ИИ.");
+      }
+    }
+    const job = await api("/api/scans", request);
     watchJob(job.job_id);
   } catch (error) { fail(error); $("start").disabled = false; }
   finally { submitting = false; updateStrategy(); }
@@ -391,8 +394,10 @@ function watchJob(id) {
   $("progress").hidden = false; $("open-result").hidden = true; pollJob(id);
 }
 async function pollJob(id) {
+  if (sessionStorage.getItem("activeJob") !== id) return;
   try {
     const job = await api("/api/jobs/" + encodeURIComponent(id));
+    if (sessionStorage.getItem("activeJob") !== id) return;
     const elapsed = job.duration_ms ?? (job.started_at ? Date.now() - job.started_at * 1000 : 0);
     const methodStatuses = Object.assign(Object.create(null), ...job.events.map(item => item.method_statuses || {}));
     for (const item of job.result?.summary?.method_results || []) methodStatuses[item.id] = item.status;
@@ -431,7 +436,10 @@ async function pollJob(id) {
     notify(job.error ? errorText(job.error) : job.result?.summary?.ui_banner || "Анализ: " + status(job.status));
     refreshChatRuns().catch(fail);
     loadBlueContexts().catch(fail);
-  } catch (error) { sessionStorage.removeItem("activeJob"); $("start").disabled = false; updateStrategy(); fail(error); }
+  } catch (error) {
+    if (sessionStorage.getItem("activeJob") !== id) return;
+    sessionStorage.removeItem("activeJob"); $("start").disabled = false; updateStrategy(); fail(error);
+  }
 }
 async function refreshRuns() {
   const list = $("run-list"), refresh = $("refresh-runs");
@@ -855,6 +863,7 @@ async function selectChatContext(runId, findingId = "") {
   }
 }
 $("chat-run").onchange = () => { ++chatListRequest; updateChatContext().catch(fail); };
+$("chat-finding").onchange = () => { ++chatEpoch; };
 $("refresh-chat-runs").onclick = () => refreshChatRuns().catch(fail);
 $("discuss-run").onclick = () => selectChatContext(selectedRun).catch(fail);
 function chatEntry(label, message) {
@@ -873,6 +882,7 @@ function findingLink(runId, findingId, title) {
 }
 function chatReply(data) {
   const card = chatEntry("ИИ-помощник", data.message || "Сохранённые результаты");
+  if (data.offline && data.error_code) card.append(node("p", errorText(data.error_code), "chat-warning"));
   if (data.benchmarks) for (const b of data.benchmarks) card.append(node("p", b.name + " · " + b.id + " · " + b.capabilities.map(c => c.toUpperCase()).join(" + ")));
   if (data.summary) {
     const s = data.summary;
@@ -959,7 +969,7 @@ function chatReply(data) {
       try {
         const reply = await api("/api/chat/confirm", {proposal_id:p.proposal_id, confirm:value});
         if (epoch === chatEpoch) handleChatData(reply);
-        else if (reply.job_id) watchJob(reply.job_id);
+        else if (reply.job?.job_id) watchJob(reply.job.job_id);
       } catch (error) {
         if (epoch === chatEpoch) chatEntry("ИИ-помощник", error.message);
         start.disabled = cancel.disabled = false;

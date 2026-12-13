@@ -73,6 +73,43 @@ async function main() {
   release({run_id:'original-run'});
   await pending;
   assert.equal(replies, 0);
+  context.orchestration = value => value;
+  const watched = [];
+  context.watchJob = id => watched.push(id);
+  context.api = () => new Promise(resolve => { release = resolve; });
+  const proposal = context.chatReply({proposal:{proposal_id:'proposal', benchmark_name:'Local',
+    mode:'sast', orchestration:'scan', llm_enabled:false}});
+  const confirm = flatten(proposal).find(n => n.tag === 'button' && n.textContent === 'Запустить').onclick();
+  context.chatEpoch++;
+  release({job:{job_id:'running-job'}});
+  await confirm;
+  assert.deepEqual(watched, ['running-job']);
+  assert.equal(replies, 0);
+
+  const controls = {
+    strategy:{value:'blue'}, benchmark:{value:'juice-shop'},
+    'blue-context':{value:'selected-red'}, 'verify-defenses':{checked:true},
+    evidence:{checked:false}, tone:{value:'professional'}, language:{value:'ru'},
+    'research-goal':{value:'Analyze selected Red'}, start:{}, 'scan-all':{},
+  };
+  context.$ = id => controls[id];
+  context.submitting = false;
+  context.sessionStorage = {getItem:() => null};
+  context.notify = () => {};
+  context.updateStrategy = () => {};
+  context.BLUE_GOAL = 'Blue'; context.DEFAULT_GOAL = 'Red';
+  let started;
+  context.api = (url, body) => url === '/api/llm/check' ?
+    new Promise(resolve => { release = resolve; }) :
+    Promise.resolve((started = body, {job_id:'next-job'}));
+  vm.runInContext(source.slice(source.indexOf('async function startScan('), source.indexOf('$("scan-form").onsubmit')), context);
+  const checking = context.startScan([], 'agent');
+  controls['blue-context'].value = 'another-red';
+  controls['verify-defenses'].checked = false;
+  release({connectivity:'available'});
+  await checking;
+  assert.equal(started.context_run_id, 'selected-red');
+  assert.equal(started.verify_defenses, true);
   console.log('Chat DOM rendering and all follow-up actions passed');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});

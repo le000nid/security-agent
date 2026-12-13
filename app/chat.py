@@ -45,6 +45,11 @@ ANALYTICAL = {
     Intent.EXPLAIN_FINDING,
     Intent.SUMMARIZE_RUN,
 }
+CONTENT_ERRORS = {
+    "chat_response_truncated",
+    "chat_json_invalid",
+    "chat_schema_invalid",
+}
 
 LLM_DIAGNOSTICS = {
     "authentication_failed": "Ключ отклонён провайдером (HTTP 401).",
@@ -231,7 +236,15 @@ class ChatLLM:
                 max_tokens=max_tokens,
                 role=role,
             )
-            return content if text_mode else validate_output(content, model, role)
+            if text_mode:
+                # Read provider metadata while this completion still owns the lock.
+                metadata = getattr(self.client, "last_response_meta", None)
+                if isinstance(metadata, dict) and metadata.get(role, {}).get(
+                    "truncated"
+                ):
+                    raise ChatResponseTruncated(content)
+                return content
+            return validate_output(content, model, role)
         except ChatResponseTruncated:
             raise
         except LLMError as exc:
@@ -255,10 +268,15 @@ class ChatLLM:
             code = {
                 "response_truncated": "chat_response_truncated",
                 "json_decode_error": "chat_json_invalid",
-                "empty_content": "chat_json_invalid",
+                "empty_content": "chat_response_empty"
+                if text_mode
+                else "chat_json_invalid",
+                "response_refused": "chat_response_refused",
             }.get(kind, "chat_schema_invalid")
             raise ValueError(code) from None
         except ValueError as exc:
+            if str(exc) == "llm_unavailable":
+                raise
             # The client can raise ValueError for model discovery/configuration.
             self.connectivity = "unavailable"
             self.diagnostic_code = (
@@ -419,6 +437,10 @@ class ChatController:
                     )
         if request.finding_id:
             return ChatIntent(intent=Intent.EXPLAIN_FINDING)
+        if request.run_id:
+            # The user selected the subject. No model classification is needed
+            # to route free text to the read-only analyst for that report.
+            return ChatIntent(intent=Intent.ANALYZE_RUN)
         selected_id = request.run_id
         if not selected_id:
             entries = self.repository.list()
@@ -434,15 +456,13 @@ class ChatController:
         try:
             action = self.llm.parse(request.message, self.metadata(), compact)
         except ValueError as exc:
-            if selected_id and str(exc) in {
-                "chat_response_truncated",
-                "chat_json_invalid",
-                "chat_schema_invalid",
-            }:
+            if str(exc) in CONTENT_ERRORS:
                 # Classification JSON is NOT an analyst answer. A failed parser
                 # must not prevent read-only discussion of an existing run.
                 # Never turn this fallback into START_SCAN or trust partial intent.
-                return ChatIntent(intent=Intent.ANALYZE_RUN, run_id=selected_id)
+                if selected_id:
+                    return ChatIntent(intent=Intent.ANALYZE_RUN, run_id=selected_id)
+                return ChatIntent(intent=Intent.HELP)
             raise
         # A parser never gets to silently switch the explicitly selected context.
         if action.run_id and action.run_id != selected_id:
@@ -562,24 +582,35 @@ class ChatController:
                 raise ValueError("finding_not_found")
             if action.intent == Intent.EXPLAIN_FINDING and not finding_id:
                 finding_id = findings[0]["id"] if findings else None
+            error_code = None
             if self.llm.connectivity == "available":
-                analysis = analyze(
-                    self.llm,
-                    summary,
-                    findings,
-                    request.message,
-                    action.intent.value,
-                    finding_id,
-                    follow_up=request.follow_up,
-                    previous_answer=request.previous_answer,
-                )
-                return {
-                    **response,
-                    "analysis": analysis,
-                    "message": "Анализ сохранённых результатов",
-                    "question": redact(request.message),
-                    "finding_id": finding_id,
-                }
+                try:
+                    analysis = analyze(
+                        self.llm,
+                        summary,
+                        findings,
+                        request.message,
+                        action.intent.value,
+                        finding_id,
+                        follow_up=request.follow_up,
+                        previous_answer=request.previous_answer,
+                    )
+                except ValueError as exc:
+                    error_code = str(exc)
+                    if error_code not in CONTENT_ERRORS | {
+                        "chat_response_empty",
+                        "chat_response_refused",
+                        "llm_unavailable",
+                    }:
+                        raise
+                else:
+                    return {
+                        **response,
+                        "analysis": analysis,
+                        "message": "Анализ сохранённых результатов",
+                        "question": redact(request.message),
+                        "finding_id": finding_id,
+                    }
             finding = next(
                 (f for f in findings if f["id"] == finding_id),
                 next(iter(findings), None),
@@ -587,8 +618,14 @@ class ChatController:
             return {
                 **response,
                 "offline": True,
-                "message": "Свободный ИИ-анализ недоступен: подключение не проверено или недоступно. "
-                "Ниже сохранённые результаты и наиболее серьёзная (либо выбранная) находка. "
+                "error_code": error_code,
+                "finding_id": finding_id,
+                "message": (
+                    "ИИ не вернул пригодный ответ."
+                    if error_code and error_code != "llm_unavailable"
+                    else "ИИ-анализ недоступен. Проверьте подключение к модели."
+                )
+                + " Ниже сохранённые результаты и наиболее серьёзная (либо выбранная) находка. "
                 "Отсутствие находок не доказывает безопасность приложения.",
                 "finding": finding,
                 "rationale": summary.get("llm_rationales", {}).get(finding["id"])

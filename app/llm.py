@@ -524,6 +524,8 @@ class OpenAICompatibleClient:
             # A structured caller must never salvage or execute truncated JSON,
             # including an empty provider fragment.
             raise LLMError(role, "response_truncated")
+        if reason not in ("stop", "length"):
+            raise LLMError(role, "schema_validation_error")
         if (
             content is None
             or content == ""
@@ -532,8 +534,6 @@ class OpenAICompatibleClient:
         ):
             raise LLMError(role, "empty_content")
         if not isinstance(content, str):
-            raise LLMError(role, "schema_validation_error")
-        if reason not in ("stop", "length") or json_mode and reason != "stop":
             raise LLMError(role, "schema_validation_error")
         return content.strip()
 

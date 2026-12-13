@@ -136,7 +136,14 @@ def test_connectivity_classification(web, service, kind, error, health, role):
         assert result.json()["analysis"]["status"] == "completed_with_warnings"
         assert llm.connectivity == health and fake.complete_text.call_count == 2
         return
-    assert result.json() == {"error": error}
+    if role == "chat_analysis":
+        assert result.status_code == 200 and result.json()["offline"]
+        assert result.json()["error_code"] == error
+        assert result.json()["run_id"] == run.run_id
+    elif kind in {"response_truncated", "json_decode_error", "schema_validation_error"}:
+        assert result.status_code == 200 and "proposal" not in result.json()
+    else:
+        assert result.json() == {"error": error}
     assert llm.connectivity == health and method.call_count == 1
     if health == "unavailable":
         client.post("/api/chat", json=payload)
