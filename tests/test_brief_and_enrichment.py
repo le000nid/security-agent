@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 from pydantic import ValidationError
 from test_stabilization import DECISION, ENRICHMENT, chat
@@ -49,9 +50,10 @@ def brief_rig(rig):
         ("retry_failure", 2, 1, 1, 4),
         ("malformed", 2, 1, 0, 3),
         ("empty", 2, 1, 0, 3),
-        ("category", 2, 1, 0, 3),
+        ("category", 3, 0, 1, 4),
         ("identity", 2, 1, 0, 3),
-        ("schema", 2, 1, 0, 3),
+        ("schema", 3, 0, 1, 4),
+        ("schema_twice", 2, 1, 1, 4),
         ("all_failed", 0, 3, 0, 3),
     ],
 )
@@ -67,9 +69,10 @@ def test_per_finding_isolation_and_accounting(
         "retry_failure": [chat("", "length"), chat("", "length")],
         "malformed": [chat("malformed PRIVATE-CHAIN-OF-THOUGHT")],
         "empty": [chat("")],
-        "category": [encoded({**ENRICHMENT, "normalized_category": "bad"})],
+        "category": [encoded({**ENRICHMENT, "normalized_category": "bad"}), good],
         "identity": [encoded({**ENRICHMENT, "id": "changed"})],
-        "schema": [encoded({**ENRICHMENT, "severity": "urgent"})],
+        "schema": [encoded({**ENRICHMENT, "severity": "PRIVATE-CHAIN-urgent"}), good],
+        "schema_twice": [encoded({**ENRICHMENT, "severity": "urgent"})] * 2,
         "all_failed": [chat("bad")],
     }[case]
     http.request.side_effect = (
@@ -106,6 +109,37 @@ def test_per_finding_isolation_and_accounting(
         assert set(result.rationales) == {"id-0", "id-2"}
     assert "PRIVATE-CHAIN" not in result.stats.model_dump_json()
     assert len(result.stats.failures) == failed
+    if case in {"schema", "schema_twice"}:
+        retry = http.request.call_args_list[2].kwargs["json"]
+        assert (
+            '{"field": "severity", "type": "literal_error"}'
+            in retry["messages"][0]["content"]
+        )
+        assert "PRIVATE-CHAIN" not in json.dumps(retry)
+
+
+@pytest.mark.parametrize("reason", ["stop", "content_filter"])
+def test_enrichment_refusal_does_not_retry(rig, reason):
+    _, client, http, _, finding = rig
+    response = chat("", reason)
+    if reason == "stop":
+        payload = response.json()
+        payload["choices"][0]["message"]["refusal"] = "PRIVATE-REFUSAL"
+        response = httpx.Response(200, json=payload)
+    http.request.return_value = response
+    result = enrich_independently([finding], client)
+    assert result.findings[0] is finding
+    assert result.stats.failures[0].error_code == "enrichment_response_refused"
+    assert result.stats.retried == 0 and client.usage.requests == 1
+
+
+def test_enrichment_authentication_failure_retains_scanner_finding(rig):
+    _, client, http, _, finding = rig
+    http.request.return_value = httpx.Response(401, json={"error": "PRIVATE-RESPONSE"})
+    result = enrich_independently([finding], client)
+    assert result.findings[0] is finding
+    assert result.stats.failures[0].error_code == "enrichment_authentication_failed"
+    assert result.stats.retried == 0 and client.usage.requests == 1
 
 
 def test_configured_enrichment_retry_budget_and_repair(rig):

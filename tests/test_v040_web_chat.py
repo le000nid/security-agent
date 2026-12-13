@@ -83,6 +83,100 @@ def test_web_index_health_benchmarks(web):
     llm.factory.assert_not_called()
 
 
+def test_blue_source_exercises_run_offline(web):
+    client, _, llm = web
+    response = client.get("/api/blue/source-exercises")
+    assert response.status_code == 200
+    exercises = response.json()
+    assert exercises["scope"] == "synthetic_offline"
+    assert len(exercises["examples"]) == 2
+    for example in exercises["examples"]:
+        assert example["verified"] and example["observation"] and example["fix"]
+        assert [control["before_passed"] for control in example["controls"]] == [
+            True,
+            False,
+        ]
+        assert all(control["after_passed"] for control in example["controls"])
+    llm.factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change,error",
+    [
+        ({}, None),
+        (
+            {"method_results": [{"id": "dast:headers", "status": "skipped"}]},
+            "comparison_incomplete",
+        ),
+        ({"target_url": "http://localhost:3001"}, "comparison_mismatch"),
+        ({"version": "another-tool-version"}, "comparison_mismatch"),
+        ({"strategy": "blue"}, "comparison_incomplete"),
+        (
+            {"juice_shop_benchmark": {"runtime_verified": False}},
+            "comparison_incomplete",
+        ),
+    ],
+)
+def test_blue_compare_requires_complete_equivalent_scope(web, service, change, error):
+    client, _, llm = web
+    before = "20261213T080000Z-000000000001"
+    after = "20261213T080001Z-000000000002"
+    summary = {
+        "benchmark_id": "juice-shop",
+        "mode": "dast",
+        "strategy": "red",
+        "status": "completed",
+        "stages": {"dast": "completed"},
+        "version": "0.4.1",
+        "target_url": "http://localhost:3000",
+        "orchestration": "agent",
+        "juice_shop_benchmark": {"runtime_verified": True, "runtime_version": "20.2.0"},
+        "selected_methods": ["dast:headers"],
+        "method_results": [{"id": "dast:headers", "status": "completed"}],
+    }
+    for run_id, diff, entries in (
+        (before, {}, (("first-id", "same"), ("absent", "absent"))),
+        (after, change, (("second-id", "same"), ("new", "new"))),
+    ):
+        root = service.runs_dir / run_id / "reports"
+        root.mkdir(parents=True)
+        (root / "summary.json").write_text(
+            json.dumps({**summary, "total": len(entries), **diff})
+        )
+        (root / "findings.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "id": id_,
+                        "title": title,
+                        "source": "DAST",
+                        "tool": "nuclei",
+                        "raw_output_ref": "logs/raw.jsonl",
+                    }
+                    for id_, title in entries
+                ]
+            )
+        )
+    result = client.get("/api/blue/compare", params={"before": before, "after": after})
+    llm.factory.assert_not_called()
+    if error:
+        assert result.status_code == 400
+        assert result.json() == {"error": error}
+        return
+    assert result.status_code == 200
+    data = result.json()
+    assert [f["id"] for f in data["not_observed_again"]] == ["absent"]
+    assert [f["id"] for f in data["newly_observed"]] == ["new"]
+    assert [f["id"] for f in data["still_observed"]] == ["second-id"]
+    assert data["remediation_verified"] is False
+    assert (
+        client.get(
+            "/api/blue/compare", params={"before": "../bad", "after": after}
+        ).status_code
+        == 422
+    )
+
+
 @pytest.mark.parametrize(
     "path,payload",
     [

@@ -57,6 +57,19 @@ RETRY_INSTRUCTION = (
 )
 
 
+def enrichment_retry_instruction(
+    retry: bool, issues: list[dict[str, str]] | None
+) -> str:
+    if not retry:
+        return ""
+    return RETRY_INSTRUCTION + (
+        " Generate a new answer using only the original finding. "
+        "Validation diagnostics (schema labels only): " + json.dumps(issues)
+        if issues
+        else ""
+    )
+
+
 class Enrichment(BaseModel):
     """The only fields an LLM is allowed to produce for an existing finding."""
 
@@ -425,11 +438,15 @@ class OpenAICompatibleClient:
         self._model_available = True
 
     def enrich(
-        self, finding: Finding, *, include_evidence: bool = False, retry: bool = False
+        self,
+        finding: Finding,
+        *,
+        include_evidence: bool = False,
+        retry: bool = False,
+        issues: list[dict[str, str]] | None = None,
     ) -> Enrichment:
         system = SYSTEM_PROMPT + json.dumps(Enrichment.model_json_schema())
-        if retry:
-            system += RETRY_INSTRUCTION
+        system += enrichment_retry_instruction(retry, issues)
         content = self.complete_json(
             system,
             LLMFindingInput.from_finding(
@@ -507,6 +524,8 @@ class OpenAICompatibleClient:
             ),
             "truncated": reason == "length",
         }
+        if message.get("refusal") or reason == "content_filter":
+            raise LLMError(role, "response_refused")
         if message.get("tool_calls"):
             raise LLMError(role, "schema_validation_error")
         if reason == "length" and json_mode:
@@ -558,12 +577,13 @@ class OpenAICompatibleClient:
         *,
         include_evidence: bool = False,
         retry: bool = False,
+        issues: list[dict[str, str]] | None = None,
     ) -> dict[str, Enrichment]:
         content = self.complete_json(
             SYSTEM_PROMPT
             + json.dumps(BatchEnrichment.model_json_schema())
             + " Return exactly one result per supplied ID; never add, omit, or duplicate IDs."
-            + (RETRY_INSTRUCTION if retry else ""),
+            + enrichment_retry_instruction(retry, issues),
             json.dumps(
                 [
                     LLMFindingInput.from_finding(

@@ -20,7 +20,9 @@ from app.demo import DemoService
 from app.jobs import JobManager
 from app.methods import MethodId
 from app.repository import RunId, RunRepository
+from app.run_comparison import compare_runs
 from app.service import RunRequest, RunService
+from benchmark.red_blue_workshop import source_regressions
 
 
 class ScanRequest(BaseModel):
@@ -92,6 +94,9 @@ ERRORS = {
     "chat_context_mismatch",
     "chat_internal_error",
     "proposal_expired",
+    "comparison_incomplete",
+    "comparison_mismatch",
+    "comparison_order",
 }
 
 
@@ -232,6 +237,14 @@ def create_app(
     @app.get("/api/runs")
     def runs():
         return repository.list()
+
+    @app.get("/api/blue/source-exercises")
+    def blue_source_exercises():
+        return {"scope": "synthetic_offline", "examples": source_regressions()}
+
+    @app.get("/api/blue/compare")
+    def blue_compare(before: RunId, after: RunId):
+        return compare_runs(repository, before, after)
 
     @app.get("/api/runs/{run_id}")
     def detail(run_id: str):

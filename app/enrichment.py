@@ -42,8 +42,8 @@ def enrich_independently(
 ) -> EnrichmentResult:
     """A unit is one finding by default, or one atomic experimental batch.
 
-    Only truncation gets one content retry. HTTP timeout/429/5xx retries remain
-    bounded in the transport. No input/response bodies enter failure metadata.
+    Truncation or a repairable structured output gets one additional generation.
+    HTTP retries remain bounded in the transport. No invalid response is replayed.
     """
     if not 1 <= batch_size <= 20 or len({f.id for f in findings}) != len(findings):
         raise LLMError("enrichment", "identity_mismatch")
@@ -51,11 +51,14 @@ def enrich_independently(
     enriched, rationales = [], {}
     for start in range(0, len(findings), batch_size):
         batch = findings[start : start + batch_size]
+        issues = []
         for attempt in range(2):
             try:
                 kwargs = {"include_evidence": include_evidence}
                 if attempt:
                     kwargs["retry"] = True
+                    if issues:
+                        kwargs["issues"] = issues
                 results = (
                     client.enrich_batch(batch, **kwargs)
                     if batch_size > 1
@@ -96,7 +99,21 @@ def enrich_independently(
                     if isinstance(exc, ValidationError)
                     else "enrichment_unavailable"
                 )
-                if code == "enrichment_response_truncated" and attempt == 0:
+                # Schema issues exist only after decoding the model's answer.
+                # A malformed provider envelope or unexpected tool call is terminal.
+                issues = exc.validation_issues if isinstance(exc, LLMError) else []
+                repairable = code in {
+                    "enrichment_response_truncated",
+                    "enrichment_invalid_category",
+                } or (
+                    code == "enrichment_schema_validation_error"
+                    and bool(issues)
+                    and all(
+                        i["type"] not in {"extra_forbidden", "value_error"}
+                        for i in issues
+                    )
+                )
+                if repairable and attempt == 0:
                     stats.retried += len(batch)
                     continue
                 stats.failed += len(batch)
@@ -105,7 +122,10 @@ def enrich_independently(
                 )
                 enriched.extend(batch)
                 logging.getLogger("security_agent").warning(
-                    "%s: retained %d scanner finding(s)", code, len(batch)
+                    "%s: retained %d scanner finding(s); schema diagnostics: %s",
+                    code,
+                    len(batch),
+                    issues,
                 )
                 break
     assert len(enriched) == len(findings)

@@ -26,6 +26,17 @@
     <div class="actions"><button id="scan-all" class="primary" type="button" disabled>Запустить агента</button><button id="configure" type="button" aria-expanded="false" aria-controls="single-panel">Настроить проверки</button><button id="scan-only" type="button" hidden>Запустить без ИИ</button></div>
     <p id="available-count" class="muted">Загрузка применимых проверок…</p>
   </div>
+  <section id="blue-lab" class="card" hidden>
+    <h2>Проверка исправлений</h2>
+    <p>Два локальных упражнения показывают, как проверять исправление и сохранять штатное поведение.</p>
+    <button id="blue-exercise" type="button">Запустить защитные упражнения</button>
+    <div id="blue-exercise-result" aria-live="polite"></div>
+    <h3>Сравнить сохранённые наблюдения</h3>
+    <p>Выбранный выше запуск служит исходным. Укажите более поздний запуск с теми же завершёнными проверками.</p>
+    <label for="blue-followup">Повторный запуск</label><select id="blue-followup"></select>
+    <button id="blue-compare" type="button">Сравнить отчёты</button>
+    <div id="blue-diff" aria-live="polite"></div>
+  </section>
   <section id="single-panel" hidden><div class="section-heading"><div><p class="eyebrow">РАСШИРЕННЫЙ РЕЖИМ</p><h2>Каталог проверок</h2><p class="muted">Все зарегистрированные методы. Недоступные для Juice Shop показаны с причиной. Менять правила сканеров можно только после проверки конфигурации и контрольных примеров.</p></div></div>
   <form id="scan-form" class="card">
     <input id="benchmark" type="hidden" value="juice-shop">

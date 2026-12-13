@@ -70,6 +70,8 @@ BRIEF_PROMPT = (
     "clear and recommendations actionable. Produce a useful executive brief that explains: "
     "what was checked, what was found, the most serious issues, why they matter, what scanner "
     "evidence establishes, what remains unproven, what to fix first, and the run limitations. "
+    "Use related_observations to discuss common causes once, without merging distinct findings. "
+    "Identify the most useful missing evidence and explain why it would resolve uncertainty. "
     "If benchmark counts are supplied, state them exactly and distinguish supported from "
     "detected and unsupported tasks. Never equate repeated scanner signals with an exploit. "
     "Use three to five top findings when available and four to six practical remediation steps. "

@@ -5,7 +5,19 @@ import json
 from app.knowledge import search
 from benchmark import blue_after, blue_before
 from benchmark.compare_exercises import compare_exercises
-from vega.common.workshops.access_control import evaluate_access_control
+
+SOURCE_GUIDANCE = {
+    "order-service": {
+        "observation": "Заказ возвращается пользователю, который им не владеет.",
+        "cause": "Чтение заказа не учитывает владельца записи.",
+        "fix": "Сравнить идентификаторы пользователя и владельца перед выдачей заказа.",
+    },
+    "public-directory": {
+        "observation": "Публичный профиль раскрывает адрес электронной почты.",
+        "cause": "В публичный ответ попадает поле, предназначенное для закрытого профиля.",
+        "fix": "Формировать публичный ответ из явно разрешённых полей.",
+    },
+}
 
 
 def source_regressions() -> list[dict]:
@@ -61,6 +73,7 @@ def source_regressions() -> list[dict]:
         results.append(
             {
                 "model": model,
+                **SOURCE_GUIDANCE[model],
                 "controls": controls,
                 "verified": any(not case["before_passed"] for case in controls)
                 and all(case["after_passed"] for case in controls),
@@ -71,6 +84,8 @@ def source_regressions() -> list[dict]:
 
 def workshop_report() -> dict:
     """Red reads fixed observations. Blue evaluates the protected training model."""
+    from vega.common.workshops.access_control import evaluate_access_control
+
     reference = search("CWE-862", limit=1)[0]
     baseline = evaluate_access_control(reference=True)
     control = evaluate_access_control()

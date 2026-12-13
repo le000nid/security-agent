@@ -23,7 +23,7 @@ REFERENCES = (
         CWE + "22.html",
         "Преобразуйте внешний идентификатор в заранее разрешённый ресурс и проверьте границы каталога после разрешения пути.",
         "Проверьте разрешённый файл и отказ для файла за пределами каталога на временных фикстурах.",
-        ("path traversal", "local file inclusion", "обход каталога"),
+        ("path traversal", "local file inclusion", "lfi", "обход каталога"),
     ),
     Reference(
         "CWE-78",
@@ -92,7 +92,13 @@ REFERENCES = (
         CWE + "798.html",
         "Храните учётные данные вне исходников и отзывайте подтверждённые утечки.",
         "Проверьте конфигурацию с учебным секретом. Совпадение шаблона не подтверждает действительность ключа.",
-        ("secrets", "hard coded credentials", "hardcoded secret", "секреты"),
+        (
+            "secrets",
+            "hard coded credentials",
+            "hardcoded secret",
+            "private key",
+            "секреты",
+        ),
     ),
     Reference(
         "A02:2025",
@@ -142,7 +148,10 @@ def search(query: str, *, limit: int = 3) -> tuple[Reference, ...]:
     matches = []
     for ref in REFERENCES:
         score = 0
-        for alias in (ref.id, *ref.aliases):
+        identifier = _words(ref.id)
+        if f" {identifier} " in f" {normalized} ":
+            score = 200 + len(identifier)
+        for alias in (ref.title, *ref.aliases):
             term = _words(alias)
             if normalized == term:
                 score = max(score, 100 + len(term))

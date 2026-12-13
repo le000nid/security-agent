@@ -6,6 +6,8 @@ let methodRequest = 0;
 let reportRequest = 0, selectedEvidence = null;
 let submitting = false;
 let chatRuns = [], chatFindings = [], chatBusy = false;
+let chatListRequest = 0, chatContextRequest = 0, chatEpoch = 0, chatKey = "";
+let blueRuns = [], compareRequest = 0;
 const DEFAULT_GOAL = "Проверь защищённость приложения всеми применимыми методами.";
 const BLUE_GOAL = "Проанализируй сохранённые находки и предложи проверяемый план исправлений.";
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
@@ -56,11 +58,16 @@ const errors = {
   job_not_found:"Задача недоступна после перезапуска. Проверьте историю сохранённых запусков.",
   csrf_failed:"Защитный токен страницы устарел. Обновите локальную страницу.",
   brief_response_truncated:"Ответ для итога ИИ обрезан провайдером; результаты сканеров сохранены.",
+  enrichment_response_refused:"Провайдер отказался обогащать находку. Исходная запись сканера сохранена.",
+  enrichment_schema_validation_error:"Ответ обогащения не прошёл проверку формата. Исходная запись сканера сохранена.",
   planner_response_truncated:"Ответ Planner обрезан. Повтор ограничен бюджетом запросов.",
   chat_response_truncated:"Ответ ИИ достиг ограничения длины. Полезная часть сохранена, можно продолжить готовым действием.",
   chat_json_invalid:"ИИ вернул некорректный JSON. Подключение сохранено.",
   chat_schema_invalid:"Ответ ИИ не прошёл проверку структуры или ссылок на находки. Подключение сохранено.",
   chat_context_mismatch:"Контекст ответа не совпал с выбранным запуском или находкой.",
+  comparison_incomplete:"Для сравнения нужны два отчёта Juice Shop с полностью завершённым набором проверок и подтверждённой версией стенда.",
+  comparison_mismatch:"Отчёты выполнены в разных условиях: проверьте стенд, версию, режим и набор методов.",
+  comparison_order:"Выберите повторный запуск с более поздним временем начала.",
   proposal_expired:"Предложение устарело, отменено или уже использовано. Запросите новый запуск.",
   benchmark_not_found:"Учебный стенд не найден в реестре.",
   benchmark_mode_not_supported:"Этот тип анализа не поддерживается выбранным стендом.",
@@ -122,13 +129,13 @@ async function api(path, body) {
   if (!response.ok) throw new Error(errorText(data.error));
   return data;
 }
-function show(id) {
+function show(id, refresh = true) {
   // A prior job's banner must not describe a different selected run or chat.
   notify("");
   document.querySelectorAll(".view").forEach(el => el.hidden = el.id !== id);
   document.querySelectorAll("nav>button").forEach(el => el.setAttribute("aria-current", el.dataset.view === id ? "page" : "false"));
   if (id === "runs") refreshRuns().catch(fail);
-  if (id === "chat") refreshChatRuns().catch(fail);
+  if (id === "chat" && refresh) refreshChatRuns().catch(fail);
 }
 document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
 function selectBenchmark() {
@@ -220,6 +227,7 @@ async function loadBlueContexts() {
   const previous = $("blue-context").value;
   const runs = await api("/api/runs");
   const eligible = runs.filter(run => run.benchmark_id === "juice-shop" && ["agent", "deterministic"].includes(run.orchestration) && (run.strategy || "red") === "red" && ["completed", "completed_with_warnings"].includes(run.status));
+  blueRuns = eligible;
   $("blue-context").replaceChildren(...eligible.map(run => Object.assign(node("option", run.run_id + " · " + (run.orchestration === "agent" ? "Red" : "сканирование") + " · находок: " + run.total), {value:run.run_id})));
   if (eligible.some(run => run.run_id === previous)) $("blue-context").value = previous;
   updateStrategy();
@@ -228,14 +236,66 @@ function updateStrategy() {
   const blue = $("strategy").value === "blue";
   $("blue-context-label").hidden = !blue;
   $("blue-context").hidden = !blue;
+  $("blue-lab").hidden = !blue;
   $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? !$("blue-context").value : !methods.some(method => method.availability === "available"));
   $("available-count").textContent = blue
     ? "Blue анализирует сохранённые результаты. Повторный локальный контроль не означает исправление кода."
     : methods.length ? methods.filter(method => method.availability === "available").length + " методов в каталоге для стенда · агент выполняет пассивные проверки" : "Загрузка применимых проверок…";
   $("research-goal").placeholder = blue ? "Например: предложи порядок исправления" : "Например: проверь раскрытие информации";
+  updateBlueFollowup();
 }
 $("strategy").onchange = updateStrategy;
 $("blue-context").onchange = updateStrategy;
+function updateBlueFollowup() {
+  const baseline = $("blue-context").value;
+  const previous = $("blue-followup").value;
+  const later = blueRuns.filter(run => baseline && run.run_id.slice(0, 16) > baseline.slice(0, 16));
+  $("blue-followup").replaceChildren(...later.map(run =>
+    Object.assign(node("option", run.run_id), {value:run.run_id})));
+  if (later.some(run => run.run_id === previous)) $("blue-followup").value = previous;
+  $("blue-compare").disabled = !later.length;
+  ++compareRequest;
+  $("blue-diff").textContent = later.length ? "" : "Более поздних завершённых запусков пока нет.";
+}
+$("blue-followup").onchange = () => { ++compareRequest; $("blue-diff").replaceChildren(); $("blue-compare").disabled = false; };
+$("blue-compare").onclick = async () => {
+  const request = ++compareRequest;
+  const button = $("blue-compare"), output = $("blue-diff");
+  const query = new URLSearchParams({before:$("blue-context").value, after:$("blue-followup").value});
+  button.disabled = true; output.textContent = "Сравниваем отчёты…";
+  try {
+    const data = await api("/api/blue/compare?" + query);
+    if (request !== compareRequest) return;
+    output.replaceChildren(node("p", data.before + " → " + data.after),
+      node("p", "Отсутствие повторного наблюдения само по себе не подтверждает исправление."));
+    for (const [label, entries] of [["Сохранились", data.still_observed], ["Появились", data.newly_observed], ["Не наблюдались повторно", data.not_observed_again]]) {
+      output.append(node("h4", label + " · " + entries.length));
+      const list = node("ul");
+      for (const finding of entries) list.append(node("li", finding.title + " · " + finding.location));
+      output.append(list);
+    }
+  } catch (error) {
+    if (request === compareRequest) output.textContent = error.message;
+  } finally { if (request === compareRequest) button.disabled = false; }
+};
+$("blue-exercise").onclick = async () => {
+  const button = $("blue-exercise"), output = $("blue-exercise-result");
+  button.disabled = true; output.textContent = "Выполняем локальные проверки…";
+  try {
+    const result = await api("/api/blue/source-exercises");
+    const labels = {owner_keeps_access:"Владелец сохраняет доступ", other_user_denied:"Постороннему отказано", name_visible:"Имя остаётся видимым", contact_is_private:"Контакт остаётся закрытым"};
+    output.replaceChildren(node("p", "Синтетические проверки, отдельные от Juice Shop."));
+    for (const item of result.examples) {
+      const list = node("ul");
+      for (const check of item.controls) {
+        const change = check.after_passed ? (check.before_passed ? "штатное поведение сохранено" : "исправлено") : (check.before_passed ? "новая регрессия" : "ошибка осталась");
+        list.append(node("li", labels[check.id] + " · до: " + (check.before_passed ? "пройдено" : "ошибка") + " · после: " + (check.after_passed ? "пройдено" : "ошибка") + " · " + change));
+      }
+      output.append(node("h4", item.model === "order-service" ? "Сервис заказов" : "Публичный каталог"), node("p", "Наблюдение: " + item.observation), node("p", "Первопричина: " + item.cause), node("p", "Исправление: " + item.fix), list);
+    }
+  } catch (error) { output.textContent = error.message; }
+  finally { button.disabled = false; }
+};
 async function loadBenchmarks() {
   const [loadedBenchmarks, catalog] = await Promise.all([api("/api/benchmarks"), api("/api/methods")]);
   benchmarks = loadedBenchmarks.filter(b => b.id === "juice-shop");
@@ -518,7 +578,10 @@ async function openRun(id) {
   const markdown = fetch("/api/runs/" + safeId + "/artifacts/report.md")
     .then(response => response.ok ? response.text() : "Отчёт недоступен")
     .catch(() => "Отчёт недоступен");
-  const [run, findings, catalog, report] = await Promise.all([api("/api/runs/" + safeId), api("/api/runs/" + safeId + "/findings"), api("/api/methods"), markdown]);
+  const [run, findings, catalog, report] = await Promise.all([api("/api/runs/" + safeId), api("/api/runs/" + safeId + "/findings"), api("/api/methods"), markdown]).catch(error => {
+    if (request === reportRequest) throw error;
+    return [];
+  });
   if (request !== reportRequest) return false;
   selectedRun = id; allFindings = findings; rationales = run.llm_rationales || {};
   selectedEvidence = run.evidence_context || null;
@@ -531,6 +594,7 @@ async function openRun(id) {
   $("saved-plan").hidden = !run.research_plan && !run.blue_plan;
   if (run.research_plan) {
     $("saved-plan").replaceChildren(node("h2", "План исследования"), node("p", "Цель: " + run.research_goal), node("p", "Направления: " + run.research_plan.categories.map(categoryName).join(", ")));
+    $("saved-plan").append(node("p", "Обоснование выбора: " + run.research_plan.rationale));
     const planned = node("ul");
     for (const id of run.research_plan.method_ids) planned.append(node("li", methodNames.get(id) || id));
     $("saved-plan").append(planned, node("p", "Ограничения: " + (run.research_plan.limitations.join("; ") || "не указаны")));
@@ -683,35 +747,47 @@ function renderBrief(el, brief, agent = false) {
   el.append(node("h3", "Ограничения"), node("p", brief.limitations, "answer"), node("p", brief.closing_line, "answer"));
 }
 async function refreshChatRuns(preferred, findingId) {
+  const request = ++chatListRequest;
   const previousRun = preferred || $("chat-run").value;
   const previousFinding = findingId === undefined ? $("chat-finding").value : findingId;
-  chatRuns = (await api("/api/runs")).filter(run => run.benchmark_id === "juice-shop"); $("chat-run").replaceChildren();
+  const runs = await api("/api/runs");
+  if (request !== chatListRequest) return false;
+  if (preferred && !runs.some(run => run.run_id === preferred)) throw new Error("Выбранный отчёт недоступен.");
+  chatRuns = runs; $("chat-run").replaceChildren();
   for (const run of chatRuns) {
     const option = node("option", (run.benchmark_name || "Прямой запуск") + " · " + run.run_id);
     option.value = run.run_id; $("chat-run").append(option);
   }
   if (chatRuns.some(r => r.run_id === previousRun)) $("chat-run").value = previousRun;
-  await updateChatContext(previousFinding);
+  return await updateChatContext(previousFinding);
 }
 async function updateChatContext(findingId = "") {
+  const request = ++chatContextRequest;
   const id = $("chat-run").value, run = chatRuns.find(r => r.run_id === id);
+  if (chatKey !== id) {
+    chatKey = id;
+    ++chatEpoch;
+    $("chat-history").replaceChildren();
+  }
   const all = node("option", "Весь запуск"); all.value = ""; $("chat-finding").replaceChildren(all);
-  if (!run) { $("chat-context").textContent = "Запусков пока нет. Сначала выполните сканирование."; chatFindings = []; return; }
+  if (!run) { $("chat-context").textContent = "Запусков пока нет. Сначала выполните сканирование."; chatFindings = []; return true; }
   $("chat-context").textContent = (run.benchmark_name || "Прямой запуск") + " · " + run.run_id + " · найдено проблем: " + run.total + " · " + status(run.status);
   const loaded = await api("/api/runs/" + encodeURIComponent(id) + "/findings");
-  if ($("chat-run").value !== id) return;
+  if (request !== chatContextRequest || $("chat-run").value !== id) return false;
   chatFindings = loaded;
   for (const finding of chatFindings) {
     const option = node("option", finding.severity.toUpperCase() + " · " + finding.title + " · " + finding.id);
     option.value = finding.id; $("chat-finding").append(option);
   }
   if (chatFindings.some(f => f.id === findingId)) $("chat-finding").value = findingId;
+  return true;
 }
 async function selectChatContext(runId, findingId = "") {
-  await refreshChatRuns(runId, findingId);
-  show("chat"); $("chat-message").focus();
+  if (await refreshChatRuns(runId, findingId)) {
+    show("chat", false); $("chat-message").focus();
+  }
 }
-$("chat-run").onchange = () => updateChatContext().catch(fail);
+$("chat-run").onchange = () => { ++chatListRequest; updateChatContext().catch(fail); };
 $("refresh-chat-runs").onclick = () => refreshChatRuns().catch(fail);
 $("discuss-run").onclick = () => selectChatContext(selectedRun).catch(fail);
 function chatEntry(label, message) {
@@ -811,9 +887,16 @@ function chatReply(data) {
       node("p", "Тип: " + p.mode.toUpperCase() + " · режим: " + orchestration(p.orchestration) + " · ИИ: " + (p.llm_enabled ? "включён" : "отключён")));
     const start = node("button", "Запустить", "primary"), cancel = node("button", "Отмена");
     const confirm = async value => {
+      const epoch = chatEpoch;
       start.disabled = cancel.disabled = true;
-      try { handleChatData(await api("/api/chat/confirm", {proposal_id:p.proposal_id, confirm:value})); }
-      catch (error) { chatEntry("ИИ-помощник", error.message); start.disabled = cancel.disabled = false; }
+      try {
+        const reply = await api("/api/chat/confirm", {proposal_id:p.proposal_id, confirm:value});
+        if (epoch === chatEpoch) handleChatData(reply);
+        else if (reply.job_id) watchJob(reply.job_id);
+      } catch (error) {
+        if (epoch === chatEpoch) chatEntry("ИИ-помощник", error.message);
+        start.disabled = cancel.disabled = false;
+      }
     };
     start.onclick = () => confirm(true); cancel.onclick = () => confirm(false);
     card.append(start, cancel);
@@ -841,10 +924,13 @@ async function sendChat(payload, label) {
     (contextRun === $("chat-run").value ? $("chat-finding").value : "");
   if (contextRun) payload.run_id = contextRun;
   if (contextFinding) payload.finding_id = contextFinding;
+  const epoch = chatEpoch;
   chatBusy = true; $("chat-form").querySelector("button").disabled = true;
   chatEntry("Вы", label);
-  try { handleChatData(await api("/api/chat", payload)); }
-  catch (error) { chatEntry("ИИ-помощник", error.message); }
+  try {
+    const response = await api("/api/chat", payload);
+    if (epoch === chatEpoch) handleChatData(response);
+  } catch (error) { if (epoch === chatEpoch) chatEntry("ИИ-помощник", error.message); }
   finally { chatBusy = false; $("chat-form").querySelector("button").disabled = false; }
   api("/api/llm").then(displayLLM).catch(fail);
 }
@@ -854,6 +940,6 @@ $("chat-form").onsubmit = event => {
   event.preventDefault(); if (chatBusy) return;
   const message = $("chat-message").value; $("chat-message").value = ""; sendChat({message}, message);
 };
-llmControls(); loadBenchmarks().then(loadBlueContexts).catch(fail); refreshChatRuns().catch(fail);
+llmControls(); loadBenchmarks().then(loadBlueContexts).catch(fail);
 api("/api/llm").then(displayLLM).catch(fail);
 const restored = sessionStorage.getItem("activeJob"); if (restored) watchJob(restored);

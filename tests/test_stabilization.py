@@ -261,11 +261,16 @@ def test_enrichment_failures_preserve_scanner_findings_and_diagnostics(
 ):
     monkeypatch.setattr(logging.getLogger("security_agent"), "propagate", True)
     state, client, http, registry, finding = rig
-    http.request.side_effect = [chat(json.dumps(DECISION)), chat(content)]
+    attempts = 2 if kind in {"invalid_category", "schema_validation_error"} else 1
+    http.request.side_effect = [
+        chat(json.dumps(DECISION)),
+        *[chat(content) for _ in range(attempts)],
+    ]
     run_agent(state, Planner(client), registry, Settings())
     assert state.exit_code == 0 and state.findings == [finding]
     assert state.finish_reason == "completed_with_warnings"
     assert state.last_error_code == "enrichment_" + kind
+    assert state.enrichment.retried == attempts - 1
     assert state.last_error_code in caplog.text
     summary = json.loads((registry.paths.reports / "summary.json").read_text())
     assert (

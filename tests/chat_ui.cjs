@@ -61,9 +61,18 @@ async function main() {
   context.handleChatData = () => {};
   context.displayLLM = () => {};
   context.chatBusy = false;
+  context.chatEpoch = 0;
   vm.runInContext(source.slice(source.indexOf('async function sendChat('), source.indexOf('document.querySelectorAll("[data-intent]"')), context);
   await context.sendChat({run_id:'original-run', finding_id:null, follow_up:'continue'}, 'continue');
   assert.equal(requests[0].payload.finding_id, null);
+  let release, replies = 0;
+  context.api = url => url === '/api/chat' ? new Promise(resolve => { release = resolve; }) : Promise.resolve({});
+  context.handleChatData = () => { replies++; };
+  const pending = context.sendChat({message:'Old report'}, 'Old report');
+  context.chatEpoch++;
+  release({run_id:'original-run'});
+  await pending;
+  assert.equal(replies, 0);
   console.log('Chat DOM rendering and all follow-up actions passed');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});
