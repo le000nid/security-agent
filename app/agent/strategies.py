@@ -205,6 +205,18 @@ class BlueStrategy:
             finalize(state, registry.paths, registry.client.public_metadata())
             return state
         sync_usage(state, registry)
+        if state.verify_defenses:
+            from benchmark.red_blue_workshop import source_regressions
+
+            state.defensive_controls = source_regressions()
+            state.trace.append(
+                TraceEntry(
+                    step=len(state.trace) + 1,
+                    action="RUN_DEFENSIVE_CONTROLS",
+                    decision_reason="Run the user-selected, built-in offline exercises.",
+                    status="completed",
+                )
+            )
         if (
             plan.verification_method_id
             and state.agent_step_count < settings.agent_max_steps

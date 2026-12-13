@@ -35,6 +35,7 @@ class RunRequest(BaseModel):
     orchestration: Literal["scan", "agent"] = "agent"
     strategy: Literal["red", "blue"] = "red"
     context_run_id: RunId | None = None
+    verify_defenses: bool = False
     llm_enabled: bool = True
     include_evidence_in_llm: bool = False
     report_tone: ReportTone | None = None
@@ -60,6 +61,8 @@ class RunRequest(BaseModel):
             raise ValueError("blue_methods_not_allowed")
         if self.strategy == "red" and self.context_run_id:
             raise ValueError("red_context_not_allowed")
+        if self.verify_defenses and self.strategy != "blue":
+            raise ValueError("defensive_controls_require_blue")
         return self
 
 
@@ -174,46 +177,74 @@ class RunService:
         selected_methods = (
             context.get("selected_methods", []) if context else request.method_ids or []
         )
+        applicable = self.methods.applicable(benchmark, mode) if benchmark else []
+        catalog_counts = (
+            {
+                "registered": len(self.methods.list()),
+                "applicable": len(applicable),
+                "agent_allowed": sum(
+                    execution_policy(method.id) == "passive" for method in applicable
+                ),
+            }
+            if benchmark
+            else {}
+        )
         if (
             context is None
             and benchmark
             and benchmark.id == "juice-shop"
             and request.method_ids is None
         ):
-            selected_methods = [
-                method.id
-                for method in self.methods.list()
-                if method.ui_metadata(benchmark, "dast")["availability"] == "available"
-            ]
+            selected_methods = [method.id for method in applicable]
         eligible_methods = []
+        blocked = []
         if (
             request.orchestration == "agent"
             and request.strategy == "red"
-            and request.research_goal is not None
             and benchmark is not None
+            and (
+                request.research_goal is not None
+                or request.method_ids is not None
+                or benchmark.id == "juice-shop"
+            )
         ):
+            requested = [
+                method
+                for method in applicable
+                if request.method_ids is None or method.id in request.method_ids
+            ]
             eligible = [
                 method
-                for method in self.methods.list()
-                if method.ui_metadata(benchmark, mode)["availability"] == "available"
-                and (request.method_ids is None or method.id in request.method_ids)
+                for method in requested
+                if execution_policy(method.id) == "passive"
             ]
+            if request.method_ids is not None or request.research_goal == DEFAULT_GOAL:
+                blocked = [
+                    method.id
+                    for method in requested
+                    if execution_policy(method.id) == "policy_blocked"
+                ]
             selected_methods = [method.id for method in eligible]
-            eligible_methods = [
-                {
-                    "id": method.id,
-                    "name": method.name_ru,
-                    "category": method.category,
-                    "type": method.analysis_type,
-                    "execution_policy": execution_policy(method.id),
-                    "limitations": method.applicability[:200],
-                }
-                for method in eligible
-            ]
+            eligible_methods = (
+                [
+                    {
+                        "id": method.id,
+                        "name": method.name_ru,
+                        "category": method.category,
+                        "type": method.analysis_type,
+                        "execution_policy": execution_policy(method.id),
+                        "limitations": method.applicability[:200],
+                    }
+                    for method in eligible
+                ]
+                if request.research_goal is not None
+                else []
+            )
         state = AgentState(
             run_id=paths.run_id,
             strategy=request.strategy,
             context_run_id=request.context_run_id,
+            verify_defenses=request.verify_defenses,
             context_benchmark=context.get("juice_shop_benchmark") if context else None,
             findings=context_findings,
             mode=mode,
@@ -231,6 +262,11 @@ class RunService:
                 else []
             ),
             selected_methods=selected_methods,
+            method_catalog_counts=catalog_counts,
+            method_results=[
+                {"id": method, "status": "policy_blocked", "findings_count": 0}
+                for method in blocked
+            ],
             goal=(
                 BLUE_GOAL
                 if request.strategy == "blue"
@@ -253,9 +289,16 @@ class RunService:
             report_language=settings.llm_report_language,
         )
         state.recount()
+        if blocked:
+            state.warnings.append("agent_active_methods_not_executed")
         emit(
             observer,
-            RunEvent(event="run_created", run_id=paths.run_id, status="running"),
+            RunEvent(
+                event="run_created",
+                run_id=paths.run_id,
+                status="running",
+                method_statuses=dict.fromkeys(blocked, "policy_blocked"),
+            ),
         )
         if mode == "sast":
             state.dast_status = Status.SKIPPED
@@ -270,16 +313,38 @@ class RunService:
             state.dast_status = Status.SKIPPED
             if target:
                 state.warnings.append("agent_target_not_registered")
+        elif (
+            request.orchestration == "agent"
+            and request.strategy == "red"
+            and not any(method.startswith("dast:") for method in selected_methods)
+        ):
+            state.dast_status = Status.SKIPPED
         elif mode in ("dast", "full"):
             try:
                 self.preflight(target)
                 state.target_available = True
             except (ValueError, OSError):
+                unavailable_methods = {}
                 if request.strategy == "blue":
                     state.warnings.append("blue_local_control_unavailable")
                 else:
                     state.dast_status = Status.FAILED
-                    state.exit_code = 6
+                    unavailable_methods = dict.fromkeys(
+                        (
+                            method
+                            for method in selected_methods
+                            if method.startswith(("dast:", "nosqli:"))
+                        ),
+                        "failed",
+                    )
+                    state.method_results.extend(
+                        {"id": method, "status": "failed", "findings_count": 0}
+                        for method in unavailable_methods
+                    )
+                    if request.orchestration == "scan" or not state.source_available:
+                        state.exit_code = 6
+                    else:
+                        state.warnings.append("target_unreachable")
                     state.last_error = "Local target unreachable; start benchmark services and run doctor"
                 emit(
                     observer,
@@ -289,6 +354,7 @@ class RunService:
                         action="RUN_DAST",
                         status="failed",
                         message="target_unreachable",
+                        method_statuses=unavailable_methods,
                     ),
                 )
         if (
@@ -373,6 +439,7 @@ class RunService:
                 if state.context_run_id
                 else "current_run",
                 "blue_plan": state.blue_plan,
+                "defensive_controls": state.defensive_controls,
                 "mode": state.mode,
                 "selected_methods": state.selected_methods,
                 "research_goal": state.goal,

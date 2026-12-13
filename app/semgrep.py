@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -149,7 +150,7 @@ def parse_semgrep_json(path: Path) -> list[Finding]:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("Invalid Semgrep JSON: expected results array")
     scanned = _scanned_paths(payload)
-    findings = []
+    findings: dict[str, Finding] = {}
     for index, record in enumerate(payload["results"]):
         try:
             rule_id, source, line, column = _finding_identity(record, scanned)
@@ -164,24 +165,45 @@ def parse_semgrep_json(path: Path) -> list[Finding]:
             )
             location = f"{source}:{line}"
             identity = f"{rule_id}:{location}:{column}"
-            findings.append(
-                Finding(
-                    id="semgrep:" + hashlib.sha256(identity.encode()).hexdigest()[:20],
-                    title=rule_id,
-                    source="SAST",
-                    tool="semgrep",
-                    severity=severity,
-                    confidence=metadata.get("confidence", "unknown").lower(),
-                    category=metadata.get("category", "uncategorized"),
-                    location=location,
-                    evidence=_evidence(extra),
-                    description=extra["message"],
-                    recommendation=metadata.get(
-                        "recommendation", "Review the indicated code and rule guidance."
-                    ),
-                    raw_output_ref=f"{path.as_posix()}#/results/{index}",
-                )
+            finding = Finding(
+                id="semgrep:" + hashlib.sha256(identity.encode()).hexdigest()[:20],
+                title=rule_id,
+                source="SAST",
+                tool="semgrep",
+                method_id="sast:" + rule_id.rsplit(".", 1)[-1],
+                scanner_rule=rule_id,
+                scanner_cwes=tuple(
+                    sorted(
+                        set(
+                            re.findall(
+                                r"\bCWE-[1-9][0-9]{0,5}\b", str(metadata.get("cwe", ""))
+                            )
+                        )
+                    )
+                ),
+                severity=severity,
+                confidence=metadata.get("confidence", "unknown").lower(),
+                category=metadata.get("category", "uncategorized"),
+                location=location,
+                evidence=_evidence(extra),
+                description=extra["message"],
+                recommendation=metadata.get(
+                    "recommendation", "Review the indicated code and rule guidance."
+                ),
+                raw_output_ref=f"{path.as_posix()}#/results/{index}",
             )
+            previous = findings.get(finding.id)
+            if previous is not None:
+                # Preserve raw record provenance when the same rule and span is repeated.
+                finding = previous.model_copy(
+                    update={
+                        "duplicate_refs": (
+                            *previous.duplicate_refs,
+                            finding.raw_output_ref,
+                        )
+                    }
+                )
+            findings[finding.id] = finding
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             raise ValueError(f"Malformed Semgrep result {index}") from exc
-    return findings
+    return list(findings.values())

@@ -12,7 +12,9 @@ const DEFAULT_GOAL = "Проверь защищённость приложени
 const BLUE_GOAL = "Проанализируй сохранённые находки и предложи проверяемый план исправлений.";
 const csrf = document.querySelector('meta[name="csrf-token"]').content;
 const statuses = {
-  approval_required: "не выполнено · требуется отдельное разрешение",
+  approval_required: "заблокировано политикой агента",
+  policy_blocked: "заблокировано политикой агента",
+  planned: "запланировано", not_applicable: "неприменимо",
   completed: "завершено", completed_with_warnings: "завершено с предупреждениями",
   completed_with_retries: "завершено после повторных запросов",
   completed_with_failures: "завершено с частичными ошибками", failed: "ошибка",
@@ -28,6 +30,7 @@ const stages = {sast:"SAST", dast:"DAST", enrichment:"Обогащение", ai_
 const actions = {
   PLAN_RESEARCH:"Планирование исследования", PLAN_REMEDIATION:"Планирование исправлений", REVIEW_OBSERVATIONS:"Анализ наблюдений",
   VERIFY_METHOD:"Повторная проверка сигнала",
+  RUN_DEFENSIVE_CONTROLS:"Синтетические защитные проверки",
   RUN_SAST:"Проверка исходного кода (SAST)", RUN_DAST:"Проверка HTTP-сервиса (DAST)",
   ENRICH_FINDINGS:"Обогащение находок", GENERATE_AI_BRIEF:"Формирование итога ИИ",
   GENERATE_REPORT:"Сохранение отчёта", FINISH:"Завершение",
@@ -141,6 +144,11 @@ document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => show(b.d
 function selectBenchmark() {
   const benchmark = benchmarks.find(b => b.id === $("benchmark").value);
   if (!benchmark) return;
+  $("scope-title").textContent = "Цель: " + benchmark.name;
+  $("scope-intro").textContent = benchmark.source_path
+    ? "Semgrep проверяет зарегистрированный локальный набор исходников. HTTP-запросы не требуются."
+    : "Red исследует стенд пассивными HTTP-методами. Blue использует сохранённый отчёт.";
+  $("strategy").querySelector('[value="blue"]').disabled = benchmark.id !== "juice-shop";
   $("method-scope").textContent = benchmark.source_path && benchmark.target_url
     ? "Для этой цели доступны анализ исходников и HTTP-сервиса одного учебного проекта."
     : benchmark.source_path ? "Доступны только проверки исходного кода. HTTP-сервис к этому набору не привязан."
@@ -157,13 +165,15 @@ function methodControl(method, disabled) {
   input.disabled = disabled; input.checked = selectedMethods.has(method.id);
   input.onchange = () => { if (input.checked) selectedMethods.add(method.id); else selectedMethods.delete(method.id); selectedCount(); };
   const text = node("span", method.name_ru);
-  const reason = node("small", disabled ? methodAvailability(method) : method.agent_execution_policy === "approval_required" ? "Активная проверка · агент не запускает" : "Пассивная проверка · " + method.analysis_type.toUpperCase());
+  const reason = node("small", disabled ? methodAvailability(method) : !method.agent_available ? "Только инструментальный режим" : "Разрешено агенту · " + method.analysis_type.toUpperCase());
   const details = node("details", undefined, "method-explanation");
   details.append(node("summary", "Что проверяется"), node("p", method.description_ru), node("p", method.applicability), node("p", "Инструмент: " + method.implementation + " · Статус: " + method.detector_status + " · Уверенность: " + method.confidence), node("p", "Технологии: " + (method.supported_technologies.join(", ") || "не ограничены") + " · Параметры: " + (method.parameters.length ? "см. определение" : "нет")), node("p", "Критерий: " + method.confirmation_criterion), node("p", "Положительный контроль: " + (method.positive_targets.length ? "есть" : "нет") + " · Отрицательный контроль: " + (method.negative_control_targets.length ? "есть" : "нет")));
   if (method.source_author || method.source_commit) details.append(node("p", "Источник: " + (method.source_author || "не указан") + (method.source_commit ? " · " + method.source_commit : "")));
   card.append(input, text, reason, details); return card;
 }
 function methodAvailability(method) {
+  if (method.availability === "available" && !method.tool_available) return "Не установлен инструмент " + method.implementation;
+  if (method.availability === "available" && !method.agent_available) return "Метод доступен только в инструментальном режиме";
   const stand = benchmarks.find(b => b.id === method.required_stand);
   return {requires_source:"Требует исходного кода этой цели", requires_stand:method.required_stand ? "Требует отдельного стенда: " + (stand?.name || method.required_stand) : "Требует работающего HTTP-стенда", not_applicable:"Неприменим к выбранной цели или режиму"}[method.availability] || "Недоступен";
 }
@@ -175,7 +185,7 @@ async function loadMethods() {
   if (request !== methodRequest) return;
   methods = loaded;
   const available = methods.filter(m => m.availability === "available");
-  selectedMethods = new Set(available.map(m => m.id));
+  selectedMethods = new Set(available.filter(methodSelectable).map(m => m.id));
   updateStrategy();
   const categories = [...new Set(methods.map(m => m.category))].sort();
   const previous = $("method-category").value;
@@ -196,14 +206,21 @@ function renderMethodPicker() {
     group.dataset.category = category;
     group.open = openCategories.has(category);
     const categoryMethods = visible.filter(m => m.category === category);
-    const groupMethods = categoryMethods.filter(m => m.availability === "available");
+    const groupMethods = categoryMethods.filter(methodSelectable);
     const select = node("button", "Выбрать категорию"); select.type = "button";
     select.onclick = () => { groupMethods.forEach(m => selectedMethods.add(m.id)); renderMethodPicker(); };
     group.append(node("summary", categoryName(category) + " · " + categoryMethods.length + " " + plural(categoryMethods.length, "метод", "метода", "методов") + " (доступно " + groupMethods.length + ")"), select);
-    for (const method of categoryMethods) group.append(methodControl(method, method.availability !== "available"));
+    for (const method of categoryMethods) group.append(methodControl(method, !methodSelectable(method)));
     $("method-list").append(group);
   }
   selectedCount();
+}
+function methodSelectable(method) {
+  return method.availability === "available" && method.tool_available && ($("orchestration").value === "scan" || method.agent_available);
+}
+function refreshSelection() {
+  for (const method of methods) if (!methodSelectable(method)) selectedMethods.delete(method.id);
+  renderMethodPicker();
 }
 $("method-search").oninput = renderMethodPicker;
 $("method-category").onchange = renderMethodPicker;
@@ -214,7 +231,7 @@ function llmControls() {
   if (!enabled) $("orchestration").value = "scan";
   for (const id of ["tone", "language", "evidence"]) $(id).disabled = !enabled;
 }
-$("select-all-methods").onclick = () => { selectedMethods = new Set(methods.filter(m => m.availability === "available").map(m => m.id)); renderMethodPicker(); };
+$("select-all-methods").onclick = () => { selectedMethods = new Set(methods.filter(methodSelectable).map(m => m.id)); renderMethodPicker(); };
 $("clear-methods").onclick = () => { selectedMethods.clear(); renderMethodPicker(); };
 $("configure").onclick = () => {
   const open = $("single-panel").hidden;
@@ -222,7 +239,8 @@ $("configure").onclick = () => {
   $("configure").setAttribute("aria-expanded", String(open));
   if (open) $("single-panel").scrollIntoView({behavior:"smooth"});
 };
-$("llm").onchange = llmControls;
+$("llm").onchange = () => { llmControls(); refreshSelection(); };
+$("orchestration").onchange = refreshSelection;
 async function loadBlueContexts() {
   const previous = $("blue-context").value;
   const runs = await api("/api/runs");
@@ -237,10 +255,10 @@ function updateStrategy() {
   $("blue-context-label").hidden = !blue;
   $("blue-context").hidden = !blue;
   $("blue-lab").hidden = !blue;
-  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? !$("blue-context").value : !methods.some(method => method.availability === "available"));
+  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? !$("blue-context").value : !methods.some(method => method.agent_available && method.tool_available));
   $("available-count").textContent = blue
     ? "Blue анализирует сохранённые результаты. Повторный локальный контроль не означает исправление кода."
-    : methods.length ? methods.filter(method => method.availability === "available").length + " методов в каталоге для стенда · агент выполняет пассивные проверки" : "Загрузка применимых проверок…";
+    : methods.length ? methods.filter(method => method.agent_available && method.tool_available).length + " методов доступно агенту · " + methods.filter(method => method.availability === "available").length + " применимо к цели" : "Загрузка применимых проверок…";
   $("research-goal").placeholder = blue ? "Например: предложи порядок исправления" : "Например: проверь раскрытие информации";
   updateBlueFollowup();
 }
@@ -278,14 +296,10 @@ $("blue-compare").onclick = async () => {
     if (request === compareRequest) output.textContent = error.message;
   } finally { if (request === compareRequest) button.disabled = false; }
 };
-$("blue-exercise").onclick = async () => {
-  const button = $("blue-exercise"), output = $("blue-exercise-result");
-  button.disabled = true; output.textContent = "Выполняем локальные проверки…";
-  try {
-    const result = await api("/api/blue/source-exercises");
+function renderSourceExercises(output, examples) {
     const labels = {owner_keeps_access:"Владелец сохраняет доступ", other_user_denied:"Постороннему отказано", name_visible:"Имя остаётся видимым", contact_is_private:"Контакт остаётся закрытым"};
     output.replaceChildren(node("p", "Синтетические проверки, отдельные от Juice Shop."));
-    for (const item of result.examples) {
+    for (const item of examples) {
       const list = node("ul");
       for (const check of item.controls) {
         const change = check.after_passed ? (check.before_passed ? "штатное поведение сохранено" : "исправлено") : (check.before_passed ? "новая регрессия" : "ошибка осталась");
@@ -293,16 +307,35 @@ $("blue-exercise").onclick = async () => {
       }
       output.append(node("h4", item.model === "order-service" ? "Сервис заказов" : "Публичный каталог"), node("p", "Наблюдение: " + item.observation), node("p", "Первопричина: " + item.cause), node("p", "Исправление: " + item.fix), list);
     }
+}
+$("blue-exercise").onclick = async () => {
+  const button = $("blue-exercise"), output = $("blue-exercise-result");
+  button.disabled = true; output.textContent = "Выполняем локальные проверки…";
+  try {
+    const result = await api("/api/blue/source-exercises");
+    renderSourceExercises(output, result.examples);
   } catch (error) { output.textContent = error.message; }
   finally { button.disabled = false; }
 };
 async function loadBenchmarks() {
   const [loadedBenchmarks, catalog] = await Promise.all([api("/api/benchmarks"), api("/api/methods")]);
-  benchmarks = loadedBenchmarks.filter(b => b.id === "juice-shop");
+  benchmarks = loadedBenchmarks.filter(b => ["juice-shop", "sample-sast"].includes(b.id));
   methodNames = new Map(catalog.map(method => [method.id, method.name_ru]));
   if (!benchmarks.length) throw new Error("OWASP Juice Shop отсутствует в реестре целей.");
   await selectBenchmark();
 }
+async function selectScenario(benchmark, strategy, compare = false) {
+  $("benchmark").value = benchmark;
+  $("strategy").value = strategy;
+  methods = [];
+  updateStrategy();
+  await selectBenchmark();
+  if (compare) $("compare-title").focus();
+}
+$("scenario-app").onclick = () => selectScenario("juice-shop", "red").catch(fail);
+$("scenario-source").onclick = () => selectScenario("sample-sast", "red").catch(fail);
+$("scenario-defense").onclick = () => selectScenario("juice-shop", "blue").catch(fail);
+$("scenario-compare").onclick = () => selectScenario("juice-shop", "blue", true).catch(fail);
 function displayLLM(data) {
   const detail = data.error_message ? " · " + data.error_message : "";
   $("llm-status").textContent = "Подключение ИИ: " + status(data.connectivity) + " · " + data.provider + " / " + data.model + detail;
@@ -331,8 +364,9 @@ async function startScan(ids, kind = "agent") {
       }
     }
     const job = await api("/api/scans", {
-      benchmark_id:"juice-shop", orchestration:kind, strategy,
+      benchmark_id:$("benchmark").value, orchestration:kind, strategy,
       context_run_id:strategy === "blue" ? $("blue-context").value : null,
+      verify_defenses:strategy === "blue" && $("verify-defenses").checked,
       method_ids:strategy === "blue" ? null : ids,
       llm_enabled:agent, include_evidence_in_llm:agent && $("evidence").checked,
       report_tone:$("tone").value, report_language:$("language").value,
@@ -345,8 +379,8 @@ async function startScan(ids, kind = "agent") {
 $("scan-form").onsubmit = event => {
   event.preventDefault(); startScan([...selectedMethods], $("orchestration").value);
 };
-$("scan-all").onclick = () => startScan(methods.filter(m => m.availability === "available").map(m => m.id), "agent");
-$("scan-only").onclick = () => startScan(methods.filter(m => m.availability === "available").map(m => m.id), "scan");
+$("scan-all").onclick = () => startScan(methods.filter(m => m.agent_available && m.tool_available).map(m => m.id), "agent");
+$("scan-only").onclick = () => startScan(methods.filter(m => m.availability === "available" && m.tool_available).map(m => m.id), "scan");
 function watchJob(id) {
   $("start").disabled = true; $("scan-all").disabled = true; sessionStorage.setItem("activeJob", id);
   $("progress").hidden = false; $("open-result").hidden = true; pollJob(id);
@@ -359,8 +393,8 @@ async function pollJob(id) {
     for (const item of job.result?.summary?.method_results || []) methodStatuses[item.id] = item.status;
     const controlDone = job.events.some(item => item.event === "verification_completed");
     const chosen = job.selected_methods || [];
-    const blocked = chosen.filter(id => methodStatuses[id] === "approval_required").length;
-    const selected = chosen.length - blocked;
+    const blocked = Object.values(methodStatuses).filter(value => ["approval_required", "policy_blocked"].includes(value)).length;
+    const selected = chosen.length;
     const completed = job.strategy === "blue" ? Number(controlDone) : chosen.filter(id => ["completed", "completed_with_warnings"].includes(methodStatuses[id])).length;
     const finished = !["queued", "running"].includes(job.status);
     const latest = job.events.at(-1);
@@ -512,7 +546,8 @@ function renderJuiceBenchmark(result) {
   const values = [
     ["Доступно заданий", result.total_available],
     ["Поддерживается сканером", result.supported],
-    ["Обнаружено", result.detected],
+    ["Фактически проверено", result.checked ?? result.detected + result.not_detected],
+    ["Подтверждённые соответствия", result.detected],
     ["Проверено, не обнаружено", result.not_detected],
     ["Не проверено в запуске", result.not_checked ?? (result.runtime_verified ? result.counts?.unavailable ?? null : null)],
     ["Не поддерживается", result.not_supported],
@@ -609,6 +644,11 @@ async function openRun(id) {
       $("saved-plan").append(list);
     }
     for (const result of run.verification_results || []) $("saved-plan").append(node("p", "Контроль " + (methodNames.get(result.method_id) || result.method_id) + ": " + status(result.status) + ". Проверка исправления исходного кода не выполнялась."));
+    if (run.defensive_controls?.length) {
+      const target = node("div");
+      renderSourceExercises(target, run.defensive_controls);
+      $("saved-plan").append(target);
+    }
   }
   $("findings-panel").open = !demo;
   $("findings-panel-label").textContent = demo ? "Все находки (" + findings.length + ")" : "Найденные проблемы";
@@ -627,8 +667,10 @@ async function openRun(id) {
   renderComponents($("run-meta"), run);
   const names = methodNames;
   const methodResults = run.method_results || [];
-  const blockedMethods = methodResults.filter(item => item.status === "approval_required");
-  if (blockedMethods.length) $("run-meta").append(node("p", "Активные методы остались в плане и не выполнялись: " + blockedMethods.map(item => names.get(item.id) || item.id).join(", ")));
+  const blockedMethods = methodResults.filter(item => ["approval_required", "policy_blocked"].includes(item.status));
+  if (blockedMethods.length) $("run-meta").append(node("p", "Политика исключила методы: " + blockedMethods.map(item => names.get(item.id) || item.id).join(", ")));
+  if (run.observation_counts) $("run-meta").append(node("p", "Статические совпадения: " + run.observation_counts.static_matches + " · HTTP-индикаторы: " + run.observation_counts.http_indicators));
+  if (run.method_catalog_counts?.registered) $("run-meta").append(node("p", "Зарегистрировано методов: " + run.method_catalog_counts.registered + " · применимо: " + run.method_catalog_counts.applicable + " · разрешено агенту: " + run.method_catalog_counts.agent_allowed + " · завершено: " + run.methods_completed));
   const technical = node("details");
   technical.append(node("summary", "Технический лог методов · " + methodResults.filter(item => item.status === "completed").length + " / " + (run.selected_methods?.length || methodResults.length) + " выполнено"));
   for (const item of methodResults) technical.append(node("p", (names.get(item.id) || item.id) + " · " + status(item.status) + " · находок: " + item.findings_count));
@@ -691,6 +733,15 @@ function findingDetail(f) {
     node("h3", "Свидетельства"), node("pre", f.evidence || "Нормализованные свидетельства отсутствуют"),
     node("p", "Ссылка на сырой лог (не доступен через веб): " + f.raw_output_ref));
   if (rationales[f.id]) el.append(node("h3", "Краткое обоснование"), node("p", rationales[f.id]));
+  if (f.method_id || f.observed_at) el.append(node("p", [f.method_id, f.observed_at].filter(Boolean).join(" · ")));
+  if (f.duplicate_refs?.length) el.append(node("p", "Дополнительных записей в журнале: " + f.duplicate_refs.length));
+  if (f.model_assessment) {
+    const assessment = f.model_assessment;
+    el.append(node("h3", "Интерпретация ИИ · требует проверки"),
+      node("p", assessment.description),
+      node("p", "Оценка ИИ: " + assessment.severity.toUpperCase()),
+      node("p", "Рекомендация ИИ: " + assessment.recommendation));
+  }
   if (f.source === "SAST") {
     el.append(node("p", "SAST: совпадение в исходном коде. Достижимость при выполнении требует отдельной проверки."));
   }

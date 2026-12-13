@@ -166,7 +166,10 @@ def finding_references(findings: list[dict]) -> list[dict]:
     """Associate at most two reference topics per finding, without raw evidence."""
     hits: dict[str, dict] = {}
     for finding in findings[:50]:
-        classified = search(str(finding.get("category") or ""), limit=2)
+        scanner_cwes = set(finding.get("scanner_cwes") or ())
+        classified = tuple(ref for ref in REFERENCES if ref.id in scanner_cwes)[:2]
+        if not classified:
+            classified = search(str(finding.get("category") or ""), limit=2)
         if not classified:
             classified = search(str(finding.get("normalized_category") or ""), limit=2)
         if not classified or all(ref.id.startswith("A05:") for ref in classified):

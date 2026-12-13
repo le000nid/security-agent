@@ -1,8 +1,9 @@
 """Fixed registry. Tool arguments originate exclusively in validated application state."""
 
-import json
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
 from types import MappingProxyType
@@ -106,6 +107,14 @@ class ToolRegistry:
                 else f"{action.value.lower()}_failed",
             )
         result.duration_ms = max(0, int((monotonic() - started) * 1000))
+        if action in (Action.RUN_SAST, Action.RUN_DAST) and result.findings:
+            observed_at = datetime.now(timezone.utc).isoformat()
+            result.findings = [
+                finding.model_copy(update={"observed_at": observed_at})
+                if finding.method_id or finding.scanner_rule
+                else finding
+                for finding in result.findings
+            ]
         return result
 
     def reproduce_nuclei(self, state: AgentState, method_id: str) -> dict:
@@ -175,12 +184,7 @@ class ToolRegistry:
         else:
             run_semgrep(Path(state.source_path), raw)
         findings = parse_semgrep_json(raw)
-        counts = {rule: 0 for rule in selected}
-        if selected:
-            for record in json.loads(raw.read_text(encoding="utf-8"))["results"]:
-                rule = record["check_id"].rsplit(".", 1)[-1]
-                if rule in counts:
-                    counts[rule] += 1
+        counts = Counter(finding.method_id for finding in findings)
         return ToolResult(
             tool=Action.RUN_SAST,
             success=True,
@@ -189,8 +193,12 @@ class ToolRegistry:
             findings_added=len(findings),
             raw_output_ref=raw.as_posix(),
             method_results=[
-                {"id": f"sast:{rule}", "status": "completed", "findings_count": count}
-                for rule, count in counts.items()
+                {
+                    "id": f"sast:{rule}",
+                    "status": "completed",
+                    "findings_count": counts[f"sast:{rule}"],
+                }
+                for rule in selected
             ],
         )
 
@@ -268,31 +276,29 @@ class ToolRegistry:
                 else:
                     run_nuclei(state.target_url, raw_nuclei)
                 nuclei_findings = parse_nuclei_jsonl(raw_nuclei)
-                findings.extend(nuclei_findings)
-                counts = {template: 0 for template in selected}
-                if selected:
-                    template_ids = {
-                        yaml.safe_load(
-                            (
-                                config_directory() / "nuclei" / f"{template}.yaml"
-                            ).read_text(encoding="utf-8")
-                        )["id"]: template
-                        for template in selected
-                    }
-                    for line in raw_nuclei.read_text(encoding="utf-8").splitlines():
-                        if line.strip():
-                            template = template_ids.get(
-                                json.loads(line).get("template-id")
-                            )
-                            if template:
-                                counts[template] += 1
+                template_ids = {
+                    yaml.safe_load(
+                        (config_directory() / "nuclei" / f"{template}.yaml").read_text(
+                            encoding="utf-8"
+                        )
+                    )["id"]: f"dast:{template}"
+                    for template in selected
+                }
+                scoped_findings = [
+                    finding.model_copy(
+                        update={"method_id": template_ids.get(finding.scanner_rule)}
+                    )
+                    for finding in nuclei_findings
+                ]
+                findings.extend(scoped_findings)
+                counts = Counter(finding.method_id for finding in scoped_findings)
                 method_results.extend(
                     {
                         "id": f"dast:{template}",
                         "status": "completed",
-                        "findings_count": count,
+                        "findings_count": counts[f"dast:{template}"],
                     }
-                    for template, count in counts.items()
+                    for template in selected
                 )
                 completed += 1
             except Exception:

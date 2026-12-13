@@ -90,6 +90,9 @@ def test_per_finding_isolation_and_accounting(
         for name in (
             "id",
             "category",
+            "severity",
+            "description",
+            "recommendation",
             "title",
             "tool",
             "source",
@@ -102,8 +105,8 @@ def test_per_finding_isolation_and_accounting(
     if failed and case != "all_failed":
         assert result.findings[1] is findings[1]
         assert (
-            result.findings[0].description
-            == result.findings[2].description
+            result.findings[0].model_assessment.description
+            == result.findings[2].model_assessment.description
             == ENRICHMENT["description"]
         )
         assert set(result.rationales) == {"id-0", "id-2"}
@@ -167,7 +170,7 @@ def test_experimental_batches_fail_independently(rig):
     result = enrich_independently(findings, client, batch_size=2)
     assert result.stats.completed == 1 and result.stats.failed == 2
     assert result.findings[:2] == findings[:2]
-    assert result.findings[2].description == ENRICHMENT["description"]
+    assert result.findings[2].model_assessment.description == ENRICHMENT["description"]
 
 
 @pytest.mark.parametrize("tone", list(ReportTone))
@@ -350,7 +353,7 @@ def test_partial_enrichment_is_warning_and_brief_still_runs(brief_rig, monkeypat
         ],
     }
     assert state.findings[1] is second
-    assert state.findings[0].description == ENRICHMENT["description"]
+    assert state.findings[0].model_assessment.description == ENRICHMENT["description"]
     assert (
         state.ai_brief_status == Status.COMPLETED
         and state.report_status == Status.COMPLETED
@@ -364,7 +367,7 @@ def test_brief_failure_does_not_break_reporting(brief_rig):
     http.request.side_effect = [encoded(ENRICHMENT), chat("bad JSON"), chat("bad JSON")]
     run_deterministic(state, registry)
     assert state.exit_code == 0 and state.ai_brief_status == Status.FAILED
-    assert state.findings[0].description == ENRICHMENT["description"]
+    assert state.findings[0].model_assessment.description == ENRICHMENT["description"]
     summary = json.loads((registry.paths.reports / "summary.json").read_text())
     assert summary["status"] == "completed_with_warnings"
     assert summary["last_error_code"] == "brief_json_decode_error"

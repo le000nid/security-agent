@@ -17,8 +17,16 @@
 <div id="notice" role="status" aria-live="polite"></div>
 <section id="guided" class="view">
   <div class="hero">
-    <p class="eyebrow">ЛОКАЛЬНОЕ ИССЛЕДОВАНИЕ</p><h1>Security Agent</h1><h2>Цель: OWASP Juice Shop</h2>
-    <p class="intro">Red исследует локальный стенд разрешёнными методами. Blue анализирует сохранённые результаты Red и предлагает проверяемые исправления. Исходники этой версии Juice Shop не подключены.</p>
+    <h1>Security Agent</h1>
+    <div class="actions" aria-label="Сценарии исследования">
+      <button id="scenario-app" type="button">Исследовать приложение</button>
+      <button id="scenario-source" type="button">Проанализировать исходный код</button>
+      <button data-view="runs" type="button">Проанализировать сохранённый отчёт</button>
+      <button id="scenario-defense" type="button">Оценить защитные меры</button>
+      <button id="scenario-compare" type="button">Сравнить результаты</button>
+    </div>
+    <h2 id="scope-title">Цель: OWASP Juice Shop</h2>
+    <p id="scope-intro" class="intro">Red исследует стенд пассивными HTTP-методами. Blue использует сохранённый отчёт.</p>
     <label for="strategy">Стратегия</label><select id="strategy"><option value="red">Red Team — исследование</option><option value="blue">Blue Team — защита</option></select>
     <label id="blue-context-label" for="blue-context" hidden>Сохранённый запуск</label><select id="blue-context" hidden></select>
     <label for="research-goal">Что именно проверить? <span class="muted">Необязательно — используется цель выбранной стратегии.</span></label>
@@ -29,9 +37,10 @@
   <section id="blue-lab" class="card" hidden>
     <h2>Проверка исправлений</h2>
     <p>Два локальных упражнения показывают, как проверять исправление и сохранять штатное поведение.</p>
+    <label class="check"><input id="verify-defenses" type="checkbox"> Включить синтетические упражнения в отчёт Blue</label>
     <button id="blue-exercise" type="button">Запустить защитные упражнения</button>
     <div id="blue-exercise-result" aria-live="polite"></div>
-    <h3>Сравнить сохранённые наблюдения</h3>
+    <h3 id="compare-title" tabindex="-1">Сравнить сохранённые наблюдения</h3>
     <p>Выбранный выше запуск служит исходным. Укажите более поздний запуск с теми же завершёнными проверками.</p>
     <label for="blue-followup">Повторный запуск</label><select id="blue-followup"></select>
     <button id="blue-compare" type="button">Сравнить отчёты</button>

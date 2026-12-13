@@ -3,7 +3,6 @@
 import logging
 
 from app.agent.models import Action, AgentState, Status, TraceEntry
-from app.agent.network_policy import PASSIVE_HTTP_METHODS
 from app.agent.planner import Planner
 from app.agent.reporting import finalize
 from app.agent.tools import ToolRegistry, apply_result
@@ -30,6 +29,11 @@ def execute_action(
 ) -> None:
     from app.events import RunEvent, emit
 
+    prefixes = {
+        Action.RUN_SAST: ("sast:",),
+        Action.RUN_DAST: ("dast:", "nosqli:"),
+    }.get(action, ())
+
     emit(
         registry.observer,
         RunEvent(
@@ -38,6 +42,14 @@ def execute_action(
             action=action.value,
             status="running",
             findings_count=len(state.findings),
+            method_statuses=dict.fromkeys(
+                (
+                    method
+                    for method in state.selected_methods
+                    if method.startswith(prefixes)
+                ),
+                "running",
+            ),
         ),
     )
     if action == Action.FINISH:
@@ -82,7 +94,10 @@ def execute_action(
             findings_count=len(state.findings),
             message=result.error_code,
             method_statuses={
-                item["id"]: item["status"] for item in result.method_results
+                item["id"]: item["status"]
+                for item in state.method_results
+                if item["id"].startswith(prefixes)
+                and item["status"] != "policy_blocked"
             },
         ),
     )
@@ -209,27 +224,17 @@ def run_agent(
         or (item["type"] == "sast" and state.source_available)
     ]
     if state.eligible_methods:
-        from app.agent.research_plan import ResearchPlan
+        from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan, validate_plan
         from app.events import RunEvent, emit
 
         try:
             plan = planner.plan(state)
             if not isinstance(plan, ResearchPlan):
                 raise LLMError("planner", "plan_schema_invalid")
-            state.research_plan = plan
+            state.research_plan = validate_plan(
+                plan, state.eligible_methods, full_scope=state.goal == DEFAULT_GOAL
+            )
             state.selected_methods = plan.method_ids
-            blocked = [
-                method
-                for method in plan.method_ids
-                if method.startswith(("dast:", "nosqli:"))
-                and method not in PASSIVE_HTTP_METHODS
-            ]
-            if blocked:
-                state.warnings.append("agent_active_methods_not_executed")
-                state.method_results.extend(
-                    {"id": method, "status": "approval_required", "findings_count": 0}
-                    for method in blocked
-                )
             state.trace.append(
                 TraceEntry(
                     step=len(state.trace) + 1,
@@ -254,7 +259,7 @@ def run_agent(
                     run_id=state.run_id,
                     status="completed",
                     method_ids=plan.method_ids,
-                    method_statuses=dict.fromkeys(blocked, "approval_required"),
+                    method_statuses=dict.fromkeys(plan.method_ids, "planned"),
                     categories=plan.categories,
                 ),
             )

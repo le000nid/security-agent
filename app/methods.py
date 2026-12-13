@@ -209,19 +209,21 @@ class CheckMethod(BaseModel):
             else "unverified"
         )
         data["limitations"] = self.applicability
-        if benchmark and benchmark.id not in self.supported_targets:
-            data["availability"] = (
-                "requires_source"
-                if self.requires_source and not benchmark.source_path
-                else "requires_stand"
-                if (self.analysis_type == "dast" and not benchmark.target_url)
-                or self.required_stand
-                else "not_applicable"
-            )
-        elif mode and mode != "full" and mode != self.analysis_type:
-            data["availability"] = "not_applicable"
-        else:
-            data["availability"] = "available"
+        data["availability"] = (
+            self.availability(benchmark, mode or "full")
+            if benchmark
+            else "not_applicable"
+            if mode and mode not in ("full", self.analysis_type)
+            else "available"
+        )
+        data["agent_available"] = (
+            data["availability"] == "available"
+            and data["agent_execution_policy"] == "passive"
+        )
+        data["inputs"] = (
+            ["local_source"] if self.requires_source else ["registered_http_target"]
+        )
+        data["output"] = "static_match" if self.requires_source else "http_observation"
         data["scenario_status"] = (
             "positive_and_control"
             if benchmark
@@ -236,6 +238,23 @@ class CheckMethod(BaseModel):
             else "not_applicable"
         )
         return data
+
+    def availability(self, benchmark: Benchmark, mode: Mode) -> str:
+        if benchmark.id in self.supported_targets:
+            return (
+                "available"
+                if mode in ("full", self.analysis_type)
+                else "not_applicable"
+            )
+        if self.requires_source and not benchmark.source_path:
+            return "requires_source"
+        if (
+            self.required_stand
+            or self.analysis_type == "dast"
+            and not benchmark.target_url
+        ):
+            return "requires_stand"
+        return "not_applicable"
 
 
 class MethodRegistry:
@@ -419,6 +438,13 @@ class MethodRegistry:
     def list(self) -> list[CheckMethod]:
         return list(self._methods.values())
 
+    def applicable(self, benchmark: Benchmark, mode: Mode) -> list[CheckMethod]:
+        return [
+            method
+            for method in self.list()
+            if method.availability(benchmark, mode) == "available"
+        ]
+
     def get(self, method_id: str) -> CheckMethod:
         try:
             return self._methods[method_id]
@@ -434,10 +460,6 @@ class MethodRegistry:
             raise ValueError("duplicate_method_id")
         chosen = [self.get(item) for item in ids]
         for method in chosen:
-            if (
-                benchmark.id not in method.supported_targets
-                or mode != "full"
-                and mode != method.analysis_type
-            ):
+            if method.availability(benchmark, mode) != "available":
                 raise ValueError("method_not_applicable")
         return chosen

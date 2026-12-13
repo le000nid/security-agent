@@ -144,6 +144,7 @@ def test_blue_uses_saved_red_context_and_local_fixed_control(tmp_path, monkeypat
             benchmark_id="juice-shop",
             strategy="blue",
             context_run_id=parent,
+            verify_defenses=True,
         )
     )
     assert run.status == "completed"
@@ -154,6 +155,8 @@ def test_blue_uses_saved_red_context_and_local_fixed_control(tmp_path, monkeypat
     assert run.summary["stages"]["dast"] == "skipped"
     assert run.summary["method_results"] == []
     assert run.summary["verification_results"][0]["status"] == "not_reproduced"
+    assert len(run.summary["defensive_controls"]) == 2
+    assert all(item["verified"] for item in run.summary["defensive_controls"])
     assert run.summary["blue_plan"]["finding_ids"] == ["observed-1"]
     assert run.summary["ai_brief"]["headline"].startswith("Blue Team")
     assert [role for role, _ in client.calls] == ["planner", "brief"]

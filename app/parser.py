@@ -60,6 +60,9 @@ def parse_nuclei_jsonl(path: Path) -> list[Finding]:
                     ),
                     source="DAST",
                     tool="nuclei",
+                    scanner_rule=str(record["template-id"])
+                    if record.get("template-id")
+                    else None,
                     severity=str(
                         info.get("severity") or record.get("severity") or "unknown"
                     ).lower(),

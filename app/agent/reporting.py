@@ -79,6 +79,7 @@ def write_reports(
         "context_run_id": state.context_run_id,
         "findings_origin": "saved_context" if state.context_run_id else "current_run",
         "blue_plan": state.blue_plan,
+        "defensive_controls": state.defensive_controls,
         "benchmark_id": state.benchmark_id,
         "benchmark_name": state.benchmark_name,
         "nosqli_profiles": state.nosqli_profiles,
@@ -91,8 +92,14 @@ def write_reports(
         "verification_results": state.verification_results,
         "method_results": state.method_results,
         "methods_completed": sum(
-            item["status"] == "completed" for item in state.method_results
+            item["status"] in {"completed", "completed_with_warnings"}
+            for item in state.method_results
         ),
+        "method_catalog_counts": state.method_catalog_counts,
+        "observation_counts": {
+            "static_matches": sum(f.source == "SAST" for f in state.findings),
+            "http_indicators": sum(f.source == "DAST" for f in state.findings),
+        },
         "mode": state.mode,
         "same_application": state.same_application,
         "orchestration": state.orchestration,
@@ -242,6 +249,14 @@ def write_reports(
         scope.append(
             "Source and HTTP target are independent inputs; their application identity is not verified. The default sample-app source and Juice Shop target are different applications."
         )
+    if state.defensive_controls:
+        scope.append("Synthetic defensive controls (separate from the application):")
+        for example in state.defensive_controls:
+            for control in example["controls"]:
+                scope.append(
+                    f"- {_inline(example['model'])} / {_inline(control['id'])}: "
+                    f"before={control['before_passed']}; after={control['after_passed']}"
+                )
     if state.last_error:
         scope.append(
             f"Last error: {_inline(state.last_error_code or 'run_error')} — {_inline(state.last_error)}"

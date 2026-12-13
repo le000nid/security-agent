@@ -362,7 +362,8 @@ def test_usage_aggregates_and_identity_is_immutable(
         assert all(
             getattr(before, field) == getattr(after, field) for field in immutable
         )
-        assert after.normalized_category == "debug_configuration"
+        assert after.normalized_category == before.normalized_category
+        assert after.model_assessment.normalized_category == "debug_configuration"
     assert set(rationales) == {"fixed-id", "second"}
 
 

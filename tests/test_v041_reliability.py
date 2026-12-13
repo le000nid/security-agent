@@ -117,7 +117,7 @@ def test_brief_truncation_preserves_results(rig, both_truncated):
         call.kwargs["json"]["max_tokens"] for call in http.request.call_args_list
     ] == [1800, 6000, 10000]
     assert len(state.findings) == 1 and state.findings[0].id == finding.id
-    assert state.findings[0].description == ENRICHMENT["description"]
+    assert state.findings[0].model_assessment.description == ENRICHMENT["description"]
     assert state.enrichment.completed == 1
     assert state.report_status == Status.COMPLETED and state.exit_code == 0
     assert state.ai_brief_status == (

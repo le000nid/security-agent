@@ -32,6 +32,18 @@ def payload():
     }
 
 
+def test_duplicate_static_match_retains_both_raw_refs(tmp_path, payload):
+    payload["results"][0]["extra"]["metadata"]["cwe"] = ["CWE-22", "CWE-22"]
+    payload["results"].append(copy.deepcopy(payload["results"][0]))
+    path = tmp_path / "raw.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    [finding] = parse_semgrep_json(path)
+    assert finding.method_id == "sast:php-local-file-inclusion"
+    assert finding.scanner_cwes == ("CWE-22",)
+    assert finding.raw_output_ref.endswith("#/results/0")
+    assert finding.duplicate_refs == (f"{path.as_posix()}#/results/1",)
+
+
 @pytest.mark.parametrize(
     "scenario",
     [

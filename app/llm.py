@@ -6,11 +6,11 @@ from collections.abc import Callable
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from app.config import Settings
 from app.llm_output import LLMError, validate_output
-from app.models import Finding, NormalizedCategory, Severity
+from app.models import Finding, FindingAssessment, Severity
 from app.safe_logging import redact
 
 MAX_RETRIES = 2
@@ -70,16 +70,8 @@ def enrichment_retry_instruction(
     )
 
 
-class Enrichment(BaseModel):
+class Enrichment(FindingAssessment):
     """The only fields an LLM is allowed to produce for an existing finding."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    description: str = Field(min_length=1, max_length=800)
-    normalized_category: NormalizedCategory | None = None
-    severity: Severity
-    recommendation: str = Field(min_length=1, max_length=800)
-    reasoning_short: str = Field(min_length=1, max_length=400)
 
     @field_validator("description", "recommendation", "reasoning_short")
     @classmethod
@@ -619,6 +611,15 @@ class BatchEnrichment(BaseModel):
     results: list[BatchItem]
 
 
+def attach_assessment(finding: Finding, result: Enrichment) -> Finding:
+    data = result.model_dump()
+    for field in ("description", "recommendation", "reasoning_short"):
+        data[field] = redact(data[field])
+    return finding.model_copy(
+        update={"model_assessment": FindingAssessment.model_validate(data)}
+    )
+
+
 def enrich_findings(
     findings: list[Finding],
     client: OpenAICompatibleClient,
@@ -649,17 +650,8 @@ def enrich_findings(
             if batch_size > 1
             else client.enrich(finding, include_evidence=include_evidence)
         )
-        enriched.append(
-            finding.model_copy(
-                update={
-                    "description": result.description,
-                    "normalized_category": result.normalized_category,
-                    "severity": result.severity,
-                    "recommendation": result.recommendation,
-                }
-            )
-        )
-        rationales[finding.id] = result.reasoning_short
+        enriched.append(attach_assessment(finding, result))
+        rationales[finding.id] = enriched[-1].model_assessment.reasoning_short
     if len(enriched) != len(findings):
         raise LLMError("enrichment", "identity_mismatch")
     return enriched, rationales

@@ -7,7 +7,7 @@ import pytest
 
 from app.agent.loop import review_observations
 from app.agent.models import AgentState, Status
-from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan
+from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan, validate_plan
 from app.agent.tools import ToolRegistry
 from app.agent.verification import choose_verification
 from app.brief import brief_input
@@ -147,6 +147,26 @@ def test_agent_is_default_and_offline_scan_is_explicit():
     assert not ScanRequest(benchmark_id="juice-shop", orchestration="scan").llm_enabled
 
 
+def test_full_investigation_covers_sources_with_a_subset_of_methods():
+    available = [
+        {"id": "sast:first", "type": "sast", "category": "config"},
+        {"id": "sast:other", "type": "sast", "category": "input"},
+        {"id": "dast:headers", "type": "dast", "category": "headers"},
+    ]
+    plan = ResearchPlan(
+        categories=["config", "headers"],
+        method_ids=["sast:first", "dast:headers"],
+        rationale="Sample code configuration and inspect HTTP headers.",
+    )
+    assert validate_plan(plan, available, full_scope=True) is plan
+    with pytest.raises(LLMError, match="incomplete full plan"):
+        validate_plan(
+            plan.model_copy(update={"method_ids": ["sast:first"]}),
+            available,
+            full_scope=True,
+        )
+
+
 def test_brief_does_not_invent_source_target_comparison_for_dast():
     state = AgentState(run_id="dast-only", sast_status=Status.SKIPPED)
     assert "does not apply" in brief_input(state)["run"]["subjects_correspondence"]
@@ -165,7 +185,7 @@ def _service(tmp_path, monkeypatch, client):
     )
 
 
-def test_full_agent_plan_covers_all_applicable_methods(tmp_path, monkeypatch):
+def test_full_agent_plan_only_receives_authorized_methods(tmp_path, monkeypatch):
     client = PlanClient()
     service = _service(tmp_path, monkeypatch, client)
     scanner = Mock(side_effect=lambda _target, output, **_kwargs: output.touch())
@@ -187,12 +207,10 @@ def test_full_agent_plan_covers_all_applicable_methods(tmp_path, monkeypatch):
         (tmp_path / "runs" / result.run_id / "reports" / "summary.json").read_text()
     )
     assert summary["research_plan"]["method_ids"] == result.summary["selected_methods"]
-    assert len(summary["research_plan"]["method_ids"]) == 12
+    assert len(summary["research_plan"]["method_ids"]) == 5
     assert summary["methods_completed"] == 5
     blocked = [
-        item
-        for item in summary["method_results"]
-        if item["status"] == "approval_required"
+        item for item in summary["method_results"] if item["status"] == "policy_blocked"
     ]
     assert len(blocked) == 7
     scanner.assert_called_once()
@@ -206,8 +224,11 @@ def test_full_agent_plan_covers_all_applicable_methods(tmp_path, monkeypatch):
     }
     profiles.assert_not_called()
     plan_event = next(event for event in events if event.event == "plan_ready")
-    assert set(plan_event.method_statuses.values()) == {"approval_required"}
-    assert len(plan_event.method_statuses) == 7
+    assert set(plan_event.method_statuses.values()) == {"planned"}
+    assert len(plan_event.method_statuses) == 5
+    assert set(m["id"] for m in client.calls[0][1]["eligible_methods"]) == set(
+        plan_event.method_ids
+    )
     scanner_event = next(
         event
         for event in events
@@ -254,7 +275,7 @@ def test_active_only_plan_reports_skip_without_dispatch(tmp_path, monkeypatch):
     assert result.summary["method_results"] == [
         {
             "id": "dast:juice-shop-sqlite-error",
-            "status": "approval_required",
+            "status": "policy_blocked",
             "findings_count": 0,
         }
     ]
@@ -279,7 +300,7 @@ def test_plan_retries_once_after_truncation(tmp_path, monkeypatch):
         RunRequest(benchmark_id="juice-shop", orchestration="agent", llm_enabled=True)
     )
     assert result.status == "completed_with_warnings"
-    assert len(result.summary["selected_methods"]) == 12
+    assert len(result.summary["selected_methods"]) == 5
     assert client.planner_usage.requests == 2
 
 
@@ -290,7 +311,7 @@ def test_plan_retries_once_after_invalid_category(tmp_path, monkeypatch):
         RunRequest(benchmark_id="juice-shop", orchestration="agent", llm_enabled=True)
     )
     assert result.status == "completed_with_warnings"
-    assert len(result.summary["selected_methods"]) == 12
+    assert len(result.summary["selected_methods"]) == 5
     assert client.planner_usage.requests == 2
 
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.llm import Enrichment, OpenAICompatibleClient
+from app.llm import Enrichment, OpenAICompatibleClient, attach_assessment
 from app.llm_output import LLMError
 from app.models import Finding
 from app.safe_logging import redact
@@ -73,21 +73,7 @@ def enrich_independently(
                 }
                 for finding in batch:
                     result = results[finding.id]
-                    enriched.append(
-                        finding.model_copy(
-                            update={
-                                field: redact(getattr(result, field))
-                                if field in ("description", "recommendation")
-                                else getattr(result, field)
-                                for field in (
-                                    "description",
-                                    "normalized_category",
-                                    "severity",
-                                    "recommendation",
-                                )
-                            }
-                        )
-                    )
+                    enriched.append(attach_assessment(finding, result))
                     rationales[finding.id] = redact(result.reasoning_short)
                 stats.completed += len(batch)
                 break

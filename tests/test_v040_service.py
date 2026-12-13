@@ -35,7 +35,7 @@ def service(tmp_path, monkeypatch):
         )
         for i, item in enumerate(expected)
     ]
-    monkeypatch.setattr("app.agent.tools.run_semgrep", lambda *_: None)
+    monkeypatch.setattr("app.agent.tools.run_semgrep", lambda *_, **__: None)
     monkeypatch.setattr(
         "app.agent.tools.run_nuclei",
         lambda _target, output, **__: output.write_text("", encoding="utf-8"),
@@ -241,11 +241,11 @@ def test_agent_service_wiring(service, monkeypatch):
     )
     assert result.findings_count == 4 and result.status == "completed_with_warnings"
     assert result.summary["stages"]["dast"] == "skipped"
-    planner.choose.assert_called_once()
+    planner.choose.assert_not_called()
     client.ensure_model_available.assert_called_once()
     trace = RunRepository(service.runs_dir).detail(result.run_id)["trace"]
-    assert trace[0]["action"] == "RUN_DAST"
-    assert trace[1]["decision_source"] == "deterministic_single_option"
+    assert trace[0]["action"] == "RUN_SAST"
+    assert trace[0]["decision_source"] == "deterministic_single_option"
 
 
 def test_observer_failure_is_nonfatal(service):

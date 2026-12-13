@@ -151,7 +151,7 @@ def brief_input(state: "AgentState") -> dict:
                 "methods_not_executed": [
                     item["id"]
                     for item in state.method_results
-                    if item.get("status") == "approval_required"
+                    if item.get("status") in {"policy_blocked", "approval_required"}
                 ],
                 "methods_completed": sum(
                     item.get("status") == "completed" for item in state.method_results

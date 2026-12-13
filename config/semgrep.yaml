@@ -498,8 +498,8 @@ rules:
   - javascript
   - typescript
   severity: WARNING
-  message: Untrusted input reaches a MongoDB filter field without scalar conversion;
-    review whether operator objects are accepted.
+  message: Request data reaches a value in a query-shaped object. Review the receiver,
+    input validation, and whether the query API accepts structured values at this boundary.
   mode: taint
   pattern-sources:
   - pattern-either:
@@ -556,7 +556,7 @@ rules:
     - focus-metavariable: $VALUE
   metadata:
     category: nosql-injection
-    confidence: MEDIUM
+    confidence: LOW
     cwe: 'CWE-943: Improper Neutralization of Special Elements in Data Query Logic'
     recommendation: Enforce scalar types and construct fresh filters. TypeScript type
       assertions do not validate runtime input.
