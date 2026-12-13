@@ -372,4 +372,4 @@ production нужны отдельные auth, multi-user isolation, audit stora
 
 [Руководство по демонстрации](docs/FINAL_SUBMISSION.md) описывает Red/Blue, локальную базу знаний, проверку бенчмарка и границы текущей версии.
 
-Версия для ревью опубликована в [ветке сдачи](https://github.com/le000nid/security-agent/tree/codex/submission-safe). Результат CI привязан к конкретному коммиту в [GitHub Actions](https://github.com/le000nid/security-agent/actions?query=branch%3Acodex%2Fsubmission-safe).
+Версия для сдачи находится в [main](https://github.com/le000nid/security-agent/tree/main) после [PR #9](https://github.com/le000nid/security-agent/pull/9). [CI коммита объединения](https://github.com/le000nid/security-agent/actions/runs/49084795501) прошёл на Ubuntu, Windows, macOS и в Docker.
