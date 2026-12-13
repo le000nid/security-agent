@@ -33,7 +33,9 @@ Security Agent исследует защищённость локального 
 
 ## Ветки и оставшаяся работа
 
-Ревью проводить по опубликованной ветке `codex/submission-safe` на базе `99b806c`. Локальная `feature/unified-checks-ui` сохраняет два исходных коммита. PR отсутствует: GitHub API вернул 403 при его создании, браузер потребовал вход. [Сравнение с main](https://github.com/le000nid/security-agent/compare/main...codex/submission-safe?expand=1).
+На момент проверки 13 декабря 2026 года версия для сдачи опубликована в `codex/submission-safe`, а `main` указывает на `c177861a2329d95180371c41d10a52a66dd966fd`. Итоговый PR ещё не открыт. Предыдущая попытка создания через GitHub API вернула 403. Локальная `feature/unified-checks-ui` сохраняет два исходных коммита. [Форма итогового PR в main](https://github.com/le000nid/security-agent/compare/main...codex/submission-safe?expand=1).
+
+Для завершения сдачи правами владельца нужно открыть PR, сверить успешные проверки его головы, выполнить merge commit и дождаться CI в `main`. После этого можно отдельно обработать PR #7 и #8, указав, какие изменения перенесены. Ветки с уникальной работой сохраняются.
 
 ## Результаты проверки
 
@@ -52,4 +54,4 @@ Security Agent исследует защищённость локального 
 
 Gitleaks 8.30.0 проверил доступные ветки и теги через `git --log-opts=--all`. Десять исторических совпадений относятся к константам тестов VEGA P4Z4/P4Z8 и искусственному PEM из SAST fixture. Значения не публиковались. Совпадений с настроенным ключом LLM в этих файлах нет.
 
-[CI для опубликованного SHA `270f690`](https://github.com/le000nid/security-agent/actions/runs/48843968977) завершился общим статусом failure. Ubuntu, Windows и Docker прошли. [macOS job](https://github.com/le000nid/security-agent/actions/runs/48843968977/job/150191171857) отменён, шаги отсутствуют, журнал недоступен (404). Точная причина отмены неизвестна. Попытка повторить только этот job получила 403. [Предыдущий CI](https://github.com/le000nid/security-agent/actions/runs/48843241635) прошёл на всех платформах. Матрица и тесты macOS сохранены.
+Последний проверенный коммит с изменениями кода — `fd9cf65df06b1686296ed0af65e709b8c7a3e1d1`. Ubuntu, Windows, macOS и Docker завершились успешно, включая pytest, VEGA, Ruff, JavaScript и Semgrep regression. [GitHub Actions для fd9cf65](https://github.com/le000nid/security-agent/actions/runs/49031262081).

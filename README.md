@@ -371,3 +371,5 @@ production нужны отдельные auth, multi-user isolation, audit stora
 Короткая демонстрация: Red на локальном Juice Shop → отчёт и статусы пропущенных методов → Blue по сохранённому запуску → вопрос о различии доказательства и гипотезы. В сведениях о запуске видны запросы LLM и токены, если провайдер их передал. Без подключения к LLM защитные регрессии воспроизводятся командой `python -m benchmark.red_blue_workshop`.
 
 [Руководство по демонстрации](docs/FINAL_SUBMISSION.md) описывает Red/Blue, локальную базу знаний, проверку бенчмарка и границы текущей версии.
+
+Версия для ревью опубликована в [ветке сдачи](https://github.com/le000nid/security-agent/tree/codex/submission-safe). Результат CI привязан к конкретному коммиту в [GitHub Actions](https://github.com/le000nid/security-agent/actions?query=branch%3Acodex%2Fsubmission-safe).
