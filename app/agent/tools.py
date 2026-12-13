@@ -28,7 +28,7 @@ from app.parser import parse_nuclei_jsonl
 from app.research_sources import source_digest
 from app.resources import config_directory
 from app.runs import RunPaths
-from app.semgrep import parse_semgrep_json, run_semgrep
+from app.semgrep import incomplete_paths, parse_semgrep_json, run_semgrep
 
 
 @dataclass(frozen=True)
@@ -187,14 +187,20 @@ class ToolRegistry:
             for method in state.selected_methods
             if method.startswith("sast:")
         )
+        partial_allowed = (state.source_provenance or {}).get(
+            "scope"
+        ) == "first_party_source"
+        options = {"allow_partial": True} if partial_allowed else {}
         if selected:
-            run_semgrep(source, raw, rule_ids=selected)
+            run_semgrep(source, raw, rule_ids=selected, **options)
         else:
-            run_semgrep(source, raw)
-        findings = parse_semgrep_json(raw)
+            run_semgrep(source, raw, **options)
+        findings = parse_semgrep_json(raw, **options)
+        excluded = set()
         try:
             data = json.loads(raw.read_text(encoding="utf-8-sig"))
-            scanned = sorted(data["paths"]["scanned"])
+            excluded = incomplete_paths(data) if partial_allowed else set()
+            scanned = sorted(set(data["paths"]["scanned"]) - excluded)
             if not fingerprint or fingerprint != source_digest(source):
                 raise ValueError("source_scope_changed")
             state.static_scope = {
@@ -207,7 +213,9 @@ class ToolRegistry:
                 "scanned_digest": hashlib.sha256(
                     json.dumps(scanned).encode()
                 ).hexdigest(),
-                "skipped_files": len(data["paths"].get("skipped") or ()),
+                "skipped_files": len(data["paths"].get("skipped") or ())
+                + len(excluded),
+                "partial_parse_files": len(excluded),
             }
         except (OSError, ValueError, TypeError, KeyError):
             state.static_scope = None
@@ -215,14 +223,15 @@ class ToolRegistry:
         return ToolResult(
             tool=Action.RUN_SAST,
             success=True,
-            status=Status.COMPLETED,
+            status=Status.COMPLETED_WITH_FAILURES if excluded else Status.COMPLETED,
+            warnings=["source_partial_parsing"] if excluded else [],
             findings=findings,
             findings_added=len(findings),
             raw_output_ref=raw.as_posix(),
             method_results=[
                 {
                     "id": f"sast:{rule}",
-                    "status": "completed",
+                    "status": "completed_with_warnings" if excluded else "completed",
                     "findings_count": counts[f"sast:{rule}"],
                 }
                 for rule in selected
@@ -230,7 +239,7 @@ class ToolRegistry:
         )
 
     def _dast(self, state: AgentState) -> ToolResult:
-        if state.orchestration == "agent":
+        if state.orchestration == "agent" or state.source_provenance is not None:
             selected = tuple(
                 method.removeprefix("dast:")
                 for method in dict.fromkeys(state.selected_methods)

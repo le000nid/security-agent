@@ -69,6 +69,11 @@ def write_reports(
 ) -> None:
     paths.reports.mkdir(parents=True, exist_ok=True)
     save_findings(state.findings, paths.reports / "findings.json")
+    if state.sbom:
+        (paths.reports / "sbom.json").write_text(
+            json.dumps(redact_data(state.sbom), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     trace = [item.model_dump(mode="json") for item in state.trace]
     (paths.reports / "agent_trace.json").write_text(
         json.dumps(redact_data(trace), indent=2), encoding="utf-8"
@@ -82,6 +87,7 @@ def write_reports(
         "blue_plan": state.blue_plan,
         "defensive_controls": state.defensive_controls,
         "source_provenance": state.source_provenance,
+        "dependency_inventory": state.dependency_inventory,
         "static_scope": state.static_scope,
         "supporting_report": state.supporting_report,
         "combined_evidence": combined_evidence(
@@ -251,7 +257,11 @@ def write_reports(
     if state.source_provenance:
         source = state.source_provenance
         scope.append(
-            "Source snapshot: " + _inline(source["origin"]) + " / routes; "
+            "Source snapshot: "
+            + _inline(source["origin"])
+            + " / "
+            + _inline(source.get("scope", "local"))
+            + "; "
             f"version={source.get('version') or 'unknown'}; runtime={source.get('runtime_version') or 'unknown'}; "
             f"version verified={source['version_verified']}; complete application=False."
         )
@@ -262,6 +272,12 @@ def write_reports(
     elif state.source_path and state.target_url:
         scope.append(
             "Source and HTTP target are independent inputs; their application identity is not verified. The default sample-app source and Juice Shop target are different applications."
+        )
+    if state.dependency_inventory:
+        scope.append(
+            "Dependency inventory: "
+            + str(state.dependency_inventory["declarations"])
+            + " manifest declarations. Installed versions and advisory status are not assessed."
         )
     if state.defensive_controls:
         scope.append("Synthetic defensive controls (separate from the application):")

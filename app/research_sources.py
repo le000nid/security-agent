@@ -6,8 +6,10 @@ from itertools import islice
 from pathlib import Path
 
 from app.models import Finding, finding_sort_key
+from benchmark.source_snapshot import ARCHIVE_SHA256, COMMIT, URL, VERSION
 
 IMAGE = "bkimminich/juice-shop:v20.2.0"
+SNAPSHOT_SHA256 = "67d5b15899585e62065116f95614d7ca991ec59064fcbf1df002aa6d618429e3"
 SNAPSHOT = Path("/opt/juice-shop-source")
 LIMIT = 25_000_000
 
@@ -15,7 +17,14 @@ LIMIT = 25_000_000
 def source_digest(root: Path) -> str:
     """Conservative fingerprint for an explicitly selected local source scope."""
     digest = hashlib.sha256()
-    files = [root] if root.is_file() else sorted(islice(root.rglob("*"), 2001))
+    files = (
+        [root]
+        if root.is_file()
+        else sorted(
+            islice(root.rglob("*"), 2001),
+            key=lambda path: path.relative_to(root).as_posix(),
+        )
+    )
     if len(files) > 2000:
         raise ValueError("source_inventory_too_large")
     remaining = LIMIT
@@ -35,17 +44,34 @@ def source_digest(root: Path) -> str:
 
 
 def juice_source(runtime: dict | None) -> tuple[str | None, dict]:
+    location = SNAPSHOT if SNAPSHOT.is_dir() else Path("logs/juice-source-v20.2.0")
     scope = {
-        "origin": IMAGE,
-        "scope": "routes",
+        "origin": URL,
+        "scope": "first_party_source",
         "complete_application": False,
         "version_verified": False,
         "runtime_version": (runtime or {}).get("version"),
     }
     try:
-        version = json.loads((SNAPSHOT / "package.json").read_text(encoding="utf-8"))[
-            "version"
-        ]
+        manifest_path = location / "manifest.json"
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if (
+                manifest.get("commit") != COMMIT
+                or manifest.get("version") != VERSION
+                or manifest.get("archive_sha256") != ARCHIVE_SHA256
+            ):
+                return None, scope
+            root = location / "source"
+            version = manifest["version"]
+        else:
+            # Older installed images have a routes-only snapshot.
+            scope.update(origin=IMAGE, scope="routes")
+            manifest = None
+            root = location / "routes"
+            version = json.loads(
+                (location / "package.json").read_text(encoding="utf-8")
+            )["version"]
         scope["version"] = version
         if (
             not runtime
@@ -53,12 +79,20 @@ def juice_source(runtime: dict | None) -> tuple[str | None, dict]:
             or runtime.get("version") != version
         ):
             return None, scope
-        root = SNAPSHOT / "routes"
-        if not root.is_dir():
+        if not root.is_dir() or root.is_symlink():
             return None, scope
         scope["digest"] = source_digest(root)
+        if manifest:
+            if (
+                scope["digest"] != manifest.get("digest")
+                or scope["digest"] != SNAPSHOT_SHA256
+            ):
+                return None, scope
+            scope.update(
+                commit=COMMIT, archive_sha256=ARCHIVE_SHA256, files=manifest["files"]
+            )
         scope["version_verified"] = True
-        return str(root), scope
+        return str(root.resolve()), scope
     except (OSError, ValueError, KeyError, TypeError):
         return None, scope
 

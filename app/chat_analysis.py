@@ -195,6 +195,11 @@ def analysis_input(
             "references": finding_references(subset),
             "static_reviews": static_reviews(subset),
             **(
+                {"dependency_inventory": summary["dependency_inventory"]}
+                if summary.get("dependency_inventory")
+                else {}
+            ),
+            **(
                 {"synthetic_control_results": summary["defensive_controls"]}
                 if summary.get("defensive_controls")
                 else {}

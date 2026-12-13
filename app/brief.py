@@ -214,6 +214,11 @@ def brief_input(state: "AgentState") -> dict:
                 state.findings, benchmark, state.context_run_id
             ),
             **(
+                {"dependency_inventory": state.dependency_inventory}
+                if state.dependency_inventory
+                else {}
+            ),
+            **(
                 {"synthetic_control_results": state.defensive_controls}
                 if state.defensive_controls
                 else {}

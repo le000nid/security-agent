@@ -10,7 +10,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@${NUCLEI_VERSION} && \
     mkdir -p /out && find /go/bin -type f -name nuclei -exec cp {} /out/nuclei \;
 
-FROM --platform=$BUILDPLATFORM bkimminich/juice-shop:v20.2.0 AS juice-source
+FROM --platform=$BUILDPLATFORM python:3.11.14-slim-bookworm AS juice-source
+WORKDIR /snapshot-build
+COPY benchmark/source_snapshot.py .
+ADD --checksum=sha256:1f56a0e6028f966127a85eea278c33a04dc042bb4f86e5a5e3e45e696c4ad7d2 https://codeload.github.com/juice-shop/juice-shop/tar.gz/5658473cf8814459bf89000ce373b20ed0b4eb37 upstream.tar.gz
+RUN python source_snapshot.py upstream.tar.gz /snapshot
 FROM python:3.11.14-slim-bookworm
 WORKDIR /agent
 ARG SEMGREP_VERSION=1.120.0
@@ -23,8 +27,8 @@ COPY app ./app
 COPY config ./config
 COPY benchmark ./benchmark
 COPY targets ./targets
-COPY --from=juice-source /juice-shop/package.json /opt/juice-shop-source/package.json
-COPY --from=juice-source /juice-shop/routes /opt/juice-shop-source/routes
+COPY --from=juice-source /snapshot/manifest.json /opt/juice-shop-source/manifest.json
+COPY --from=juice-source /snapshot/source /opt/juice-shop-source/source
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . && \
     useradd --uid 1000 --create-home agent && \

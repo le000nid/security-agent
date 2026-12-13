@@ -10,7 +10,7 @@
 <header><div><strong>AI Security Agent</strong><span class="tag">ЛОКАЛЬНАЯ ЛАБОРАТОРИЯ · {{ version }}</span></div><p>Контролируемые инструменты и цели. Выводы на основе наблюдений.</p></header>
 <div class="shell">
 <nav aria-label="Основная навигация">
-  <button data-view="guided" aria-current="page">Сканирование</button><button data-view="chat">ИИ-помощник</button><button data-view="runs">История запусков</button>
+  <button data-view="guided" aria-current="page">Сканирование</button><button data-view="chat">ИИ-помощник</button><button data-view="runs">История запусков</button><button data-view="benchmark-dashboard">Бенчмарки</button>
   <aside><strong>Локально, для одного пользователя</strong><p>Внешние цели запрещены. Shell-доступа нет.</p><p id="llm-status">Подключение ИИ: не проверено</p><button id="check-llm">Проверить подключение к LLM</button><small>Проверяются список моделей и короткий текстовый ответ. Каждый агентный запуск отдельно проверяет LLM.</small></aside>
 </nav>
 <main>
@@ -75,6 +75,15 @@
   <div class="actions"><button id="chat-high">Показать HIGH</button><button data-intent="ANALYZE_RUN">Что самое опасное?</button><button data-intent="PRIORITIZE_FINDINGS">Что исправлять первым?</button><button data-intent="REMEDIATION_PLAN">Сделать план исправления</button><button data-intent="SHOW_REPORT">Показать отчёт</button><button data-intent="HELP">Помощь</button></div>
   <p class="muted">Локальные фильтры и отчёты работают без ИИ. Для нового ИИ-анализа явно проверьте подключение. Передаются текущий вопрос и краткий контекст выбранного запуска / находки, без сырых логов и исходников. Последние 30 сообщений остаются только в этой вкладке и не попадают в отчёты. Новый запуск всегда требует подтверждения.</p>
   <div id="chat-history" role="log" aria-live="polite"></div><form id="chat-form"><label for="chat-message">Вопрос о выбранном запуске</label><div class="chat-input"><input id="chat-message" maxlength="2000" placeholder="Спросите что-нибудь о выбранном запуске..." required><button class="primary" type="submit">Отправить</button></div></form>
+</section>
+<section id="benchmark-dashboard" class="view" hidden>
+  <h1>Бенчмарки</h1>
+  <p>Покрытие заданий, полнота исходников, точность детекторов и защитные контроли измеряются отдельно.</p>
+  <label for="benchmark-stand">Набор или стенд</label><select id="benchmark-stand"></select>
+  <button id="benchmark-select" type="button">Открыть стенд</button>
+  <div id="benchmark-inventory" class="card"></div>
+  <div id="benchmark-measurements" class="cards" aria-live="polite"></div>
+  <div id="benchmark-history" class="cards"></div>
 </section>
 <footer>Учебные примеры намеренно содержат небезопасные шаблоны. Не публикуйте лабораторию в интернете.</footer>
 </main></div>

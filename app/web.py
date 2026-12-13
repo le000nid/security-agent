@@ -22,7 +22,9 @@ from app.jobs import JobManager
 from app.methods import MethodId
 from app.repository import RunId, RunRepository
 from app.run_comparison import compare_runs
+from app.safe_logging import redact_data
 from app.service import RunRequest, RunService
+from benchmark.measurements import load_measurements
 from benchmark.red_blue_workshop import source_regressions
 
 
@@ -224,6 +226,43 @@ def create_app(
             }
             for method in service.methods.list()
         ]
+
+    @app.get("/api/benchmark-results")
+    def benchmark_results():
+        return redact_data(
+            {
+                "measurements": load_measurements(),
+                "runs": [
+                    {
+                        key: run.get(key)
+                        for key in (
+                            "run_id",
+                            "benchmark_id",
+                            "benchmark_name",
+                            "static_scope",
+                            "dependency_inventory",
+                            "defensive_controls",
+                            "observation_counts",
+                            "llm_usage",
+                            "llm_components",
+                        )
+                    }
+                    | {
+                        "official_tasks": {
+                            key: (run.get("juice_shop_benchmark") or {}).get(key)
+                            for key in (
+                                "runtime_version",
+                                "total_available",
+                                "supported",
+                                "checked",
+                                "detected",
+                            )
+                        }
+                    }
+                    for run in repository.list()[:40]
+                ],
+            }
+        )
 
     @app.get("/api/demo/plan")
     def demo_plan():

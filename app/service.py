@@ -16,6 +16,7 @@ from app.agent.strategies import BLUE_GOAL, STRATEGIES
 from app.agent.tools import ToolRegistry
 from app.benchmarks import Benchmark, BenchmarkId, BenchmarkRegistry, Mode
 from app.config import ReportLanguage, ReportTone, Settings
+from app.dependencies import declared_sbom
 from app.events import Observer, RunEvent, emit
 from app.juice_benchmark import fetch_live_catalog
 from app.llm import OpenAICompatibleClient
@@ -68,7 +69,6 @@ class RunRequest(BaseModel):
         if self.combine_sources and (
             self.benchmark_id != "juice-shop"
             or self.strategy != "red"
-            or self.orchestration != "agent"
             or self.method_ids is not None
             or self.mode not in (None, "dast")
         ):
@@ -208,6 +208,13 @@ class RunService:
             selected_methods = [method.id for method in applicable]
         eligible_methods = []
         blocked = []
+        if request.combine_sources and request.orchestration == "scan":
+            eligible_methods = [
+                {"id": method.id, "type": "dast"}
+                for method in applicable
+                if execution_policy(method.id) == "passive"
+            ]
+            selected_methods = [item["id"] for item in eligible_methods]
         if (
             request.orchestration == "agent"
             and request.strategy == "red"
@@ -258,6 +265,9 @@ class RunService:
             context_benchmark=context.get("juice_shop_benchmark") if context else None,
             source_provenance=context.get("source_provenance") if context else None,
             static_scope=context.get("static_scope") if context else None,
+            dependency_inventory=context.get("dependency_inventory")
+            if context
+            else None,
             supporting_report=context.get("supporting_report") if context else None,
             findings=context_findings,
             mode=mode,
@@ -432,12 +442,17 @@ class RunService:
             state.source_path = source
             state.source_validated = state.source_available = True
             state.sast_status = Status.NOT_STARTED
+            try:
+                state.dependency_inventory, state.sbom = declared_sbom(Path(source))
+            except (OSError, ValueError, TypeError, AttributeError):
+                state.warnings.append("source_manifest_unreadable")
             http_count = len(state.eligible_methods)
             for method in self.methods.list():
-                if (
-                    method.tool != "semgrep"
-                    or "typescript" not in method.supported_technologies
-                ):
+                if method.tool != "semgrep" or not {
+                    "javascript",
+                    "typescript",
+                    "generic",
+                }.intersection(method.supported_technologies):
                     continue
                 state.eligible_methods.append(
                     {
@@ -446,7 +461,7 @@ class RunService:
                         "category": method.category,
                         "type": "sast",
                         "execution_policy": "passive",
-                        "limitations": "Version-matched routes snapshot; other source directories excluded.",
+                        "limitations": "Pinned first-party source snapshot; excluded files do not contribute evidence.",
                     }
                 )
             state.selected_methods = [item["id"] for item in state.eligible_methods]

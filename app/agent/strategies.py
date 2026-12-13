@@ -58,6 +58,7 @@ def build_blue_plan(client, state: AgentState, settings: Settings) -> BluePlan:
         "context_run_id": state.context_run_id,
         "source_available": state.source_available,
         "observation_context": context,
+        "dependency_inventory": state.dependency_inventory,
         "combined_evidence": combined_evidence(
             selected, state.source_provenance, state.supporting_report
         ),

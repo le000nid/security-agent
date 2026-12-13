@@ -109,6 +109,8 @@ class AgentState(BaseModel):
     defensive_controls: list[dict] = Field(default_factory=list)
     source_provenance: dict | None = None
     static_scope: dict | None = None
+    dependency_inventory: dict | None = None
+    sbom: dict | None = None
     supporting_report: dict | None = None
     mode: Literal["sast", "dast", "full"] | None = None
     benchmark_id: str | None = None
