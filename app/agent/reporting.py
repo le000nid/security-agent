@@ -4,7 +4,9 @@ import json
 from collections import Counter
 
 from app import __version__
+from app.agent.evidence import evidence_context
 from app.agent.models import AgentState, Status
+from app.juice_benchmark import evaluate_juice_shop
 from app.parser import save_findings
 from app.report import _inline, generate_markdown_report
 from app.resources import config_directory
@@ -73,9 +75,24 @@ def write_reports(
     summary = {
         "version": __version__,
         "run_id": state.run_id,
+        "strategy": state.strategy,
+        "context_run_id": state.context_run_id,
+        "findings_origin": "saved_context" if state.context_run_id else "current_run",
+        "blue_plan": state.blue_plan,
         "benchmark_id": state.benchmark_id,
         "benchmark_name": state.benchmark_name,
         "nosqli_profiles": state.nosqli_profiles,
+        "selected_methods": state.selected_methods,
+        "research_goal": redact(state.goal),
+        "research_plan": state.research_plan.model_dump(mode="json")
+        if state.research_plan
+        else None,
+        "trace": trace,
+        "verification_results": state.verification_results,
+        "method_results": state.method_results,
+        "methods_completed": sum(
+            item["status"] == "completed" for item in state.method_results
+        ),
         "mode": state.mode,
         "same_application": state.same_application,
         "orchestration": state.orchestration,
@@ -127,7 +144,20 @@ def write_reports(
             for name in ("sast", "dast", "enrichment", "ai_brief", "report")
         },
     }
-    if state.benchmark_expected:
+    if state.context_benchmark is not None:
+        summary["juice_shop_benchmark"] = state.context_benchmark
+    elif state.benchmark_id == "juice-shop" and not state.context_run_id:
+        summary["juice_shop_benchmark"] = evaluate_juice_shop(
+            state.findings,
+            state.selected_methods,
+            state.method_results,
+            scanner_completed=state.dast_status == Status.COMPLETED,
+            live_catalog=state.benchmark_snapshot,
+        )
+    summary["evidence_context"] = evidence_context(
+        state.findings, summary.get("juice_shop_benchmark"), state.context_run_id
+    )
+    if state.benchmark_expected and not state.selected_methods:
         expected = json.loads(
             (config_directory() / "expected" / state.benchmark_expected).read_text(
                 encoding="utf-8"
@@ -145,6 +175,8 @@ def write_reports(
             [f for f in expected if f["source"] in sources],
             benchmark_id=state.benchmark_id,
         )
+    elif state.benchmark_expected and state.selected_methods:
+        summary["benchmark_evaluation_partial"] = True
     (paths.reports / "summary.json").write_text(
         json.dumps(redact_data(summary), indent=2), encoding="utf-8"
     )
@@ -176,10 +208,32 @@ def write_reports(
     scope = [
         f"Benchmark: {_inline(state.benchmark_name or 'legacy direct input')} ({_inline(state.benchmark_id or 'unregistered')}); mode: {_inline(state.mode or 'legacy')}",
         f"Run status: **{status}**",
+        f"Strategy: {state.strategy}",
+        f"Context run: {_inline(state.context_run_id or 'none')}",
         f"SAST source: {_inline(state.source_path or 'not configured')} (stage: {state.sast_status.value})",
         f"DAST target: {_inline(state.target_url or 'not configured')} (stage: {state.dast_status.value})",
         "Stages: " + ", ".join(f"{k}={v}" for k, v in summary["stages"].items()),
     ]
+    if state.selected_methods:
+        scope.append("Selected methods: " + ", ".join(state.selected_methods))
+        scope.append(
+            "Method results: "
+            + ", ".join(
+                f"{item['id']}={item['status']} ({item['findings_count']} findings)"
+                for item in state.method_results
+            )
+        )
+    if "juice_shop_benchmark" in summary:
+        benchmark = summary["juice_shop_benchmark"]
+        scope.append(
+            "Juice Shop challenge catalog: "
+            f"v{benchmark['catalog_version']}; runtime v{benchmark['runtime_version'] or 'unverified'}; "
+            f"available={benchmark['total_available'] if benchmark['runtime_verified'] else 'unverified'}; "
+            f"supported={benchmark['supported'] if benchmark['runtime_verified'] else 'unverified'}; "
+            f"detected={benchmark['detected']}; not detected={benchmark['not_detected']}; "
+            f"unmapped indicators={benchmark['potential_indicators']}. "
+            "Scanner detections do not imply Score Board completion or exploitability."
+        )
     if state.same_application:
         scope.append(
             "SAST and DAST correspond to the same application project in the trusted benchmark registry."
@@ -193,6 +247,17 @@ def write_reports(
             f"Last error: {_inline(state.last_error_code or 'run_error')} — {_inline(state.last_error)}"
         )
     scope.extend(render_brief(state))
+    context = summary["evidence_context"]
+    if context["origin_started_at"]:
+        scope.append("Context run started: " + context["origin_started_at"])
+    if context["references"]:
+        scope.extend(
+            ["", "## Reference material"]
+            + [
+                f"- [{ref['id']} — {ref['title']}]({ref['url']})"
+                for ref in context["references"]
+            ]
+        )
     lines = ["", "## Agent execution", "", f"Orchestration: {state.orchestration}", ""]
     for item in state.trace:
         decision_label = {
@@ -209,6 +274,30 @@ def write_reports(
             )
     if state.finish_reason:
         lines.extend(["", "Finish: " + _inline(state.finish_reason)])
+    if "juice_shop_benchmark" in summary:
+        benchmark = summary["juice_shop_benchmark"]
+        lines.extend(
+            [
+                "",
+                "## Juice Shop challenge coverage",
+                "",
+                "Only registered detectors are listed here; the full versioned catalog and all challenge statuses are in `summary.json`.",
+                "",
+                "| Challenge ID | Method | Expected evidence | Result | Finding IDs |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        for case in benchmark["cases"]:
+            if not case["method_id"]:
+                continue
+            cells = (
+                case["challenge_id"],
+                case["method_id"],
+                case["expected_evidence"],
+                case["status"],
+                ", ".join(case["finding_ids"]) or "—",
+            )
+            lines.append("| " + " | ".join(_inline(str(cell)) for cell in cells) + " |")
     report.write_text(
         redact(
             report.read_text(encoding="utf-8").replace(

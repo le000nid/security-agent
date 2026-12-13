@@ -90,7 +90,7 @@ def test_smoke_verifier_contract(tmp_path, monkeypatch):
     from test_v040_service import service
 
     runner = service.__wrapped__(tmp_path, monkeypatch)
-    result = runner.run(RunRequest(benchmark_id="demo-full"))
+    result = runner.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     repository = RunRepository(runner.runs_dir)
     assert verify(repository)["llm_requests"] == 0
     path = repository.path(result.run_id, "summary.json")

@@ -18,6 +18,7 @@ RunId = Annotated[str, Field(pattern=RUN_ID_PATTERN)]
 REPORT_FILES = frozenset(
     {"report.md", "findings.json", "summary.json", "ai_brief.json", "agent_trace.json"}
 )
+MAX_REPORT_BYTES = 16_000_000
 
 
 class RunRepository:
@@ -42,14 +43,17 @@ class RunRepository:
     def text(self, run_id: str, filename: str) -> str:
         try:
             path = self.path(run_id, filename)
-            if path.stat().st_size > 16_000_000:
+            with path.open("rb") as handle:
+                data = handle.read(MAX_REPORT_BYTES + 1)
+            if len(data) > MAX_REPORT_BYTES:
                 raise ValueError("run_unreadable")
-            content = path.read_text(encoding="utf-8")
+            content = data.decode("utf-8")
             if filename.endswith(".json"):
                 # Redact decoded values, never encoded JSON syntax.
                 return json.dumps(redact_data(json.loads(content)), ensure_ascii=False)
-            return redact(content)
-        except (OSError, UnicodeError):
+            # Keep rendered Markdown stable across Windows and POSIX artifacts.
+            return redact(content.replace("\r\n", "\n"))
+        except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
             raise ValueError("run_unreadable") from None
 
     def json(self, run_id: str, filename: str):
@@ -99,7 +103,14 @@ class RunRepository:
                 continue
             if len(result) >= 500:
                 break
-        return result
+        children = {
+            child.get("run_id")
+            for entry in result
+            if entry.get("run_type") == "demo"
+            for child in entry.get("children", [])
+            if isinstance(child, dict)
+        }
+        return [entry for entry in result if entry["run_id"] not in children]
 
     def latest(self) -> str:
         entries = self.list()

@@ -1,0 +1,22 @@
+id: juice-shop-confidential-document
+info:
+  name: Juice Shop confidential document disclosure
+  author: ai-security-agent
+  severity: low
+  tags: juice-shop,information-disclosure
+  description: >
+    A publicly readable document explicitly marked confidential is available
+    under /ftp/. A missing-document path is checked as a negative control.
+    This proves disclosure of this document, not broader filesystem access.
+  remediation: Restrict confidential documents to authorized users and remove them from public file routes.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/ftp/definitely-not-a-confidential-document.md"
+      - "{{BaseURL}}/ftp/acquisitions.md"
+    redirects: false
+    req-condition: true
+    matchers:
+      - type: dsl
+        dsl:
+          - 'status_code_2 == 200 && contains(to_lower(body_2), "this document is confidential") && !contains(to_lower(body_1), "this document is confidential")'

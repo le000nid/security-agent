@@ -92,7 +92,7 @@ def test_second_failure_preserves_best_partial(rig, second):
 
 def test_truncated_api_keeps_run_immutable(web, service):
     client, app, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     original = {
         path: path.read_bytes()
         for path in service.runs_dir.rglob("*")
@@ -205,7 +205,7 @@ def test_legacy_structured_chat_response_still_validates():
 
 def test_followup_is_readonly_explicit_context(web, service):
     client, app, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     llm.client, llm.connectivity = Mock(), "available"
     llm.client.complete_text.return_value = COMPLETE
     app.state.jobs.start = Mock(side_effect=AssertionError("Must not scan"))

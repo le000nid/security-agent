@@ -11,7 +11,7 @@ P2Z3, который восстанавливает секрет, удалённ
 Все экспорты собираются одной командой:
 
 ```powershell
-python -m vega.cli build --all
+python -m vega.package build --all
 ```
 
 Результат: `vega/dist/security-agent-p2z3.zip` и остальные профили. В корне

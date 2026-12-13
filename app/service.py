@@ -3,19 +3,27 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.agent.loop import run_agent, run_deterministic
+from app.agent.loop import run_deterministic
 from app.agent.models import AgentState, Status
+from app.agent.network_policy import execution_policy
 from app.agent.planner import Planner
 from app.agent.reporting import finalize, llm_components
+from app.agent.research_plan import DEFAULT_GOAL
+from app.agent.strategies import BLUE_GOAL, STRATEGIES
 from app.agent.tools import ToolRegistry
 from app.benchmarks import Benchmark, BenchmarkId, BenchmarkRegistry, Mode
 from app.config import ReportLanguage, ReportTone, Settings
 from app.events import Observer, RunEvent, emit
+from app.juice_benchmark import fetch_live_catalog
 from app.llm import OpenAICompatibleClient
+from app.methods import MethodId, MethodRegistry
+from app.models import Finding
 from app.preflight import check_target_reachable
 from app.presentation import run_banner
+from app.repository import RunId, RunRepository
 from app.runs import RunPaths
 from app.validation import validate_source_path, validate_target_url
 
@@ -24,13 +32,35 @@ class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     benchmark_id: BenchmarkId | None = None
     mode: Mode | None = None
-    orchestration: Literal["scan", "agent"] = "scan"
-    llm_enabled: bool = False
+    orchestration: Literal["scan", "agent"] = "agent"
+    strategy: Literal["red", "blue"] = "red"
+    context_run_id: RunId | None = None
+    llm_enabled: bool = True
     include_evidence_in_llm: bool = False
     report_tone: ReportTone | None = None
     report_language: ReportLanguage | None = None
     target_url: str | None = None
     source_path: str | None = None
+    method_ids: list[MethodId] | None = None
+    research_goal: str | None = Field(
+        default=DEFAULT_GOAL, min_length=1, max_length=500
+    )
+
+    @model_validator(mode="after")
+    def offline_scan_default(self):
+        if self.orchestration == "scan" and "llm_enabled" not in self.model_fields_set:
+            object.__setattr__(self, "llm_enabled", False)
+        if self.strategy == "blue" and (
+            self.orchestration != "agent"
+            or not self.context_run_id
+            or not self.benchmark_id
+        ):
+            raise ValueError("blue_context_required")
+        if self.strategy == "blue" and self.method_ids is not None:
+            raise ValueError("blue_methods_not_allowed")
+        if self.strategy == "red" and self.context_run_id:
+            raise ValueError("red_context_not_allowed")
+        return self
 
 
 class RunResult(BaseModel):
@@ -53,12 +83,21 @@ class RunService:
         client_factory=None,
         planner_factory=None,
         preflight=None,
+        catalog_fetcher=None,
     ):
         self.runs_dir = runs_dir
         self.benchmarks = registry or BenchmarkRegistry.load()
         self.client_factory = client_factory or OpenAICompatibleClient
         self.planner_factory = planner_factory or Planner
         self.preflight = preflight or check_target_reachable
+        self.catalog_fetcher = catalog_fetcher or fetch_live_catalog
+        self._methods: MethodRegistry | None = None
+
+    @property
+    def methods(self) -> MethodRegistry:
+        if self._methods is None:
+            self._methods = MethodRegistry.load(self.benchmarks)
+        return self._methods
 
     def resolve(
         self, request: RunRequest
@@ -71,7 +110,14 @@ class RunService:
             if target or source:
                 raise ValueError("ambiguous_benchmark_input")
             benchmark = self.benchmarks.get(request.benchmark_id)
-            mode = benchmark.resolve_mode(request.mode)
+            if request.method_ids is not None:
+                chosen = self.methods.select(request.method_ids, benchmark, "full")
+                types = {method.analysis_type for method in chosen}
+                mode = "full" if len(types) == 2 else types.pop()
+                if request.mode not in (None, "full", mode):
+                    raise ValueError("method_mode_mismatch")
+            else:
+                mode = benchmark.resolve_mode(request.mode)
             target = benchmark.target_url if mode != "sast" else None
             source = benchmark.local_source() if mode != "dast" else None
         else:
@@ -84,10 +130,37 @@ class RunService:
             raise ValueError("source_required")
         target = validate_target_url(target) if target else None
         source = str(validate_source_path(source)) if source else None
+        if request.method_ids is not None:
+            if benchmark is None:
+                raise ValueError("methods_require_benchmark")
+            self.methods.select(request.method_ids, benchmark, mode)
+        if request.strategy == "blue":
+            self._blue_context(request, target)
         return benchmark, mode, target, source
+
+    def _blue_context(self, request: RunRequest, target: str | None) -> dict:
+        context = RunRepository(self.runs_dir).summary(request.context_run_id)
+        if (
+            context.get("benchmark_id") != request.benchmark_id
+            or context.get("target_url") != target
+            or context.get("status") not in {"completed", "completed_with_warnings"}
+            or context.get("orchestration") not in {"agent", "deterministic"}
+            or context.get("strategy", "red") != "red"
+        ):
+            raise ValueError("blue_context_mismatch")
+        return context
 
     def run(self, request: RunRequest, observer: Observer | None = None) -> RunResult:
         benchmark, mode, target, source = self.resolve(request)
+        context = None
+        context_findings = []
+        if request.strategy == "blue":
+            repository = RunRepository(self.runs_dir)
+            context = self._blue_context(request, target)
+            context_findings = [
+                Finding.model_validate(item)
+                for item in repository.findings(request.context_run_id)
+            ]
         settings = Settings.from_env()
         overrides = {}
         if request.report_tone is not None:
@@ -95,13 +168,76 @@ class RunService:
         if request.report_language is not None:
             overrides["llm_report_language"] = request.report_language
         settings = settings.model_copy(update=overrides)
+        if request.orchestration == "agent" and not settings.llm_brief_enabled:
+            settings = settings.model_copy(update={"llm_brief_enabled": True})
         paths = RunPaths.create(self.runs_dir)
+        selected_methods = (
+            context.get("selected_methods", []) if context else request.method_ids or []
+        )
+        if (
+            context is None
+            and benchmark
+            and benchmark.id == "juice-shop"
+            and request.method_ids is None
+        ):
+            selected_methods = [
+                method.id
+                for method in self.methods.list()
+                if method.ui_metadata(benchmark, "dast")["availability"] == "available"
+            ]
+        eligible_methods = []
+        if (
+            request.orchestration == "agent"
+            and request.strategy == "red"
+            and request.research_goal is not None
+            and benchmark is not None
+        ):
+            eligible = [
+                method
+                for method in self.methods.list()
+                if method.ui_metadata(benchmark, mode)["availability"] == "available"
+                and (request.method_ids is None or method.id in request.method_ids)
+            ]
+            selected_methods = [method.id for method in eligible]
+            eligible_methods = [
+                {
+                    "id": method.id,
+                    "name": method.name_ru,
+                    "category": method.category,
+                    "type": method.analysis_type,
+                    "execution_policy": execution_policy(method.id),
+                    "limitations": method.applicability[:200],
+                }
+                for method in eligible
+            ]
         state = AgentState(
             run_id=paths.run_id,
+            strategy=request.strategy,
+            context_run_id=request.context_run_id,
+            context_benchmark=context.get("juice_shop_benchmark") if context else None,
+            findings=context_findings,
             mode=mode,
             benchmark_id=benchmark.id if benchmark else None,
             benchmark_name=benchmark.name if benchmark else None,
-            nosqli_profiles=benchmark.nosqli_profiles if benchmark else [],
+            nosqli_profiles=(
+                [
+                    method.removeprefix("nosqli:")
+                    for method in request.method_ids
+                    if method.startswith("nosqli:")
+                ]
+                if request.method_ids is not None
+                else benchmark.nosqli_profiles
+                if benchmark
+                else []
+            ),
+            selected_methods=selected_methods,
+            goal=(
+                BLUE_GOAL
+                if request.strategy == "blue"
+                and request.research_goal in {None, DEFAULT_GOAL}
+                else request.research_goal or DEFAULT_GOAL
+            ),
+            eligible_methods=eligible_methods,
             same_application=bool(benchmark and mode == "full"),
             llm_enabled=request.llm_enabled,
             benchmark_expected=benchmark.expected_findings if benchmark else None,
@@ -116,6 +252,7 @@ class RunService:
             report_tone=settings.llm_report_tone,
             report_language=settings.llm_report_language,
         )
+        state.recount()
         emit(
             observer,
             RunEvent(event="run_created", run_id=paths.run_id, status="running"),
@@ -128,16 +265,22 @@ class RunService:
             state.enrichment_status = Status.SKIPPED
         if not request.llm_enabled or not settings.llm_brief_enabled:
             state.ai_brief_status = Status.SKIPPED
-        if mode in ("dast", "full"):
+        registered_agent_target = target if benchmark is not None else None
+        if request.orchestration == "agent" and not registered_agent_target:
+            state.dast_status = Status.SKIPPED
+            if target:
+                state.warnings.append("agent_target_not_registered")
+        elif mode in ("dast", "full"):
             try:
                 self.preflight(target)
                 state.target_available = True
             except (ValueError, OSError):
-                state.dast_status = Status.FAILED
-                state.exit_code = 6
-                state.last_error = (
-                    "Local target unreachable; start benchmark services and run doctor"
-                )
+                if request.strategy == "blue":
+                    state.warnings.append("blue_local_control_unavailable")
+                else:
+                    state.dast_status = Status.FAILED
+                    state.exit_code = 6
+                    state.last_error = "Local target unreachable; start benchmark services and run doctor"
                 emit(
                     observer,
                     RunEvent(
@@ -148,6 +291,16 @@ class RunService:
                         message="target_unreachable",
                     ),
                 )
+        if (
+            benchmark
+            and benchmark.id == "juice-shop"
+            and state.target_available
+            and context is None
+        ):
+            try:
+                state.benchmark_snapshot = self.catalog_fetcher(target)
+            except (ValueError, OSError, httpx.HTTPError):
+                state.warnings.append("juice_shop_catalog_unavailable")
         client = None
         if request.llm_enabled:
             try:
@@ -175,9 +328,12 @@ class RunService:
             batch_size=settings.llm_enrichment_batch_size,
             settings=settings,
             observer=observer,
+            agent_target=registered_agent_target,
         )
         if request.orchestration == "agent":
-            run_agent(state, self.planner_factory(client), registry, settings)
+            STRATEGIES[request.strategy].run(
+                state, self.planner_factory(client), registry, settings
+            )
         else:
             run_deterministic(state, registry)
         return self._result(state, paths, observer)
@@ -211,7 +367,20 @@ class RunService:
             exit_code=state.exit_code,
             summary={
                 "benchmark_id": state.benchmark_id,
+                "strategy": state.strategy,
+                "context_run_id": state.context_run_id,
+                "findings_origin": "saved_context"
+                if state.context_run_id
+                else "current_run",
+                "blue_plan": state.blue_plan,
                 "mode": state.mode,
+                "selected_methods": state.selected_methods,
+                "research_goal": state.goal,
+                "research_plan": state.research_plan.model_dump(mode="json")
+                if state.research_plan
+                else None,
+                "verification_results": state.verification_results,
+                "method_results": state.method_results,
                 "warnings": state.warnings,
                 "finish_reason": state.finish_reason,
                 "ai_brief": state.ai_brief.model_dump() if state.ai_brief else None,
@@ -227,6 +396,9 @@ class RunService:
                 "ui_banner": run_banner(
                     {
                         "status": status,
+                        "strategy": state.strategy,
+                        "context_run_id": state.context_run_id,
+                        "orchestration": state.orchestration,
                         "total": len(state.findings),
                         "llm_enabled": state.llm_enabled,
                         "warnings": state.warnings,

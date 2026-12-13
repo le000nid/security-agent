@@ -83,7 +83,9 @@ def rig(tmp_path, monkeypatch):
         raw_output_ref="logs/raw_semgrep.json#/results/0",
     )
     monkeypatch.setattr("app.agent.tools.run_semgrep", lambda *_: None)
-    monkeypatch.setattr("app.agent.tools.run_nuclei", lambda *_: None)
+    monkeypatch.setattr(
+        "app.agent.tools.run_nuclei", lambda _target, output, **_kw: output.touch()
+    )
     monkeypatch.setattr("app.agent.tools.parse_semgrep_json", lambda *_: [finding])
     monkeypatch.setattr("app.agent.tools.parse_nuclei_jsonl", lambda *_: [])
     registry = ToolRegistry(
@@ -325,6 +327,8 @@ def test_recovery_after_invalid_decision_counts_only_executed_actions(rig):
 
 def test_dast_only_observed_failure_reaches_reports_without_planner(rig, monkeypatch):
     state, client, http, registry, finding = rig
+    registry.agent_target = state.target_url
+    state.selected_methods = ["dast:server-banner"]
     state.sast_status = Status.SKIPPED
     dast = [
         finding.model_copy(

@@ -28,6 +28,7 @@ include = ["app*", "benchmark*"]
 "share/ai-security-agent/config" = ["config/semgrep.yaml", "config/benchmarks.yaml", "config/nosqli-scenarios.json", "config/nosqli-profiles.yaml", "config/nosqli-sast-cases.json"]
 "share/ai-security-agent/config/expected" = ["config/expected/*.json"]
 "share/ai-security-agent/config/nuclei" = ["config/nuclei/*.yaml"]
+"share/ai-security-agent/config/juice-shop" = ["config/juice-shop/*.yml"]
 
 [tool.setuptools.package-data]
 app = ["ui/templates/*.html", "ui/static/*.css", "ui/static/*.js"]

@@ -7,7 +7,7 @@
 
 ```powershell
 python -m vega.tasks.P1Z1.agent
-python -m vega.cli build --task P1Z1 --output vega/dist/vega-p1z1.zip
+python -m vega.package build --task P1Z1 --output vega/dist/vega-p1z1.zip
 ```
 
 Архив содержит ровно четыре файла в корне: `run.sh`, `agent.json`, `agent.py`,
@@ -58,11 +58,6 @@ Semgrep, Nuclei, Docker и зависимости основного прило�
 выдаётся за подтверждённую внутреннюю схему валидатора VEGA.
 
 Тесты проверяют протокол запроса, выбор значения из исходника, ошибки и упаковку.
-`python -m vega.benchmark.verify_vega_p1z1` дополнительно извлекает ZIP и запускает
-`bash run.sh` с локальным имитатором шлюза. Это проверка HTTP и исполнения,
-а не реальная модель и не успешная сдача в VEGA. Автоматическая сдача на сайте
-не выполняется.
-
 Локальная проверка 27 октября 2026: полный прогон проекта — 621 passed,
 3 skipped; все 7 SAST-проверок и Ruff прошли. Распакованный ZIP проверен
 в Python 3.12.3 с лимитом 512 МиБ и без внешней сети, на локальном имитаторе

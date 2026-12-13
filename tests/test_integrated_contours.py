@@ -14,6 +14,7 @@ from app.benchmarks import BenchmarkRegistry
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED = {
     "sample-sast",
+    "sast-untrusted-input",
     "juice-shop",
     "demo-full",
     "sast-contours",
@@ -30,6 +31,11 @@ EXPECTED = {
     "nosqli-profile-inventory",
     "nosqli-profile-inventory-safe",
     "nosqli-sast-matrix",
+    "sast-sqli-variants",
+    "sast-sqli-hardening",
+    "sast-lfi-variants",
+    "sast-rfi-variants",
+    "file-exposure",
 }
 
 

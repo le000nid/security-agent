@@ -462,6 +462,8 @@ def test_twelve_finding_full_regression_one_truncation_does_not_rollback(
     brief_rig, monkeypatch
 ):
     state, client, http, registry, finding = brief_rig
+    registry.agent_target = state.target_url
+    state.selected_methods = ["dast:server-banner"]
     sast = [
         finding.model_copy(update={"id": "sample" if i == 0 else f"sast-{i}"})
         for i in range(9)

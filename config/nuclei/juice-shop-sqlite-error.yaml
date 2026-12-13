@@ -6,8 +6,9 @@ info:
   severity: low
   tags: juice-shop,sqlite,information-disclosure
   description: >
-    The search endpoint exposes an internal SQLite error after
-    a single-quote input. This finding does not confirm SQL injection.
+    A normal search succeeds without a SQLite error, while a search
+    containing a single quote exposes an internal SQLite error. This
+    finding does not confirm SQL injection.
   remediation: >
     Return generic errors to clients and keep database details in
     server logs. Use parameterized SQL queries.
@@ -15,14 +16,11 @@ info:
 http:
   - method: GET
     path:
+      - "{{BaseURL}}/rest/products/search?q=apple"
       - "{{BaseURL}}/rest/products/search?q=apple%27"
     redirects: false
-    matchers-condition: and
+    req-condition: true
     matchers:
-      - type: status
-        status:
-          - 500
-      - type: word
-        part: body
-        words:
-          - "SQLITE_ERROR"
+      - type: dsl
+        dsl:
+          - 'status_code_1 == 200 && !contains(body_1, "SQLITE_ERROR") && status_code_2 == 500 && contains(body_2, "SQLITE_ERROR")'

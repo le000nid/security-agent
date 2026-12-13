@@ -10,13 +10,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import __version__
+from app.agent.research_plan import DEFAULT_GOAL
 from app.benchmarks import BenchmarkId, Mode
 from app.chat import ChatController, ChatLLM, ChatRequest, ScanConfirmation
+from app.demo import DemoService
 from app.jobs import JobManager
-from app.repository import RunRepository
+from app.methods import MethodId
+from app.repository import RunId, RunRepository
 from app.service import RunRequest, RunService
 
 
@@ -24,11 +27,36 @@ class ScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     benchmark_id: BenchmarkId
     mode: Mode | None = None
-    orchestration: Literal["scan", "agent"] = "scan"
-    llm_enabled: bool = False
+    orchestration: Literal["scan", "agent"] = "agent"
+    strategy: Literal["red", "blue"] = "red"
+    context_run_id: RunId | None = None
+    llm_enabled: bool = True
     include_evidence_in_llm: bool = False
     report_tone: Literal["professional", "concise", "funny"] = "professional"
     report_language: Literal["ru", "en"] = "ru"
+    method_ids: list[MethodId] | None = None
+    research_goal: str | None = Field(
+        default=DEFAULT_GOAL, min_length=1, max_length=500
+    )
+
+    @model_validator(mode="after")
+    def offline_scan_default(self):
+        if self.orchestration == "scan" and "llm_enabled" not in self.model_fields_set:
+            self.llm_enabled = False
+        if self.strategy == "blue" and (
+            self.orchestration != "agent" or not self.context_run_id
+        ):
+            raise ValueError("blue_context_required")
+        if self.strategy == "blue" and self.method_ids is not None:
+            raise ValueError("blue_methods_not_allowed")
+        if self.strategy == "red" and self.context_run_id:
+            raise ValueError("red_context_not_allowed")
+        return self
+
+
+class DemoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    llm_enabled: bool = False
 
 
 ERRORS = {
@@ -38,6 +66,10 @@ ERRORS = {
     "llm_unavailable",
     "llm_busy",
     "agent_requires_llm",
+    "blue_context_required",
+    "blue_context_mismatch",
+    "blue_methods_not_allowed",
+    "red_context_not_allowed",
     "run_not_found",
     "invalid_run_id",
     "run_unreadable",
@@ -45,7 +77,14 @@ ERRORS = {
     "job_not_found",
     "finding_not_found",
     "benchmark_required",
+    "methods_required",
+    "method_not_found",
+    "method_not_applicable",
+    "method_mode_mismatch",
+    "methods_require_benchmark",
+    "duplicate_method_id",
     "worker_unavailable",
+    "demo_run_failed",
     "unsupported_intent",
     "chat_response_truncated",
     "chat_json_invalid",
@@ -160,6 +199,35 @@ def create_app(
     @app.get("/api/benchmarks")
     def benchmarks():
         return [b.ui_metadata() for b in service.benchmarks.list()]
+
+    @app.get("/api/methods")
+    def methods(benchmark_id: BenchmarkId | None = None, mode: Mode | None = None):
+        benchmark = service.benchmarks.get(benchmark_id) if benchmark_id else None
+        return [
+            method.ui_metadata(benchmark, mode) for method in service.methods.list()
+        ]
+
+    @app.get("/api/demo/plan")
+    def demo_plan():
+        plan = DemoService(service).plan()
+        return {
+            "methods_registered": len(service.methods.list()),
+            "methods_planned": len({m for step in plan for m in step.method_ids}),
+            "targets": [
+                {
+                    "benchmark_id": step.benchmark.id,
+                    "name": step.benchmark.name,
+                    "method_ids": step.method_ids,
+                    "positive_ids": sorted(step.positive_ids),
+                    "control_ids": sorted(step.control_ids),
+                }
+                for step in plan
+            ],
+        }
+
+    @app.post("/api/demo", status_code=202)
+    def start_demo(request: DemoRequest):
+        return jobs.start_demo(llm_enabled=request.llm_enabled).model_dump(mode="json")
 
     @app.get("/api/runs")
     def runs():

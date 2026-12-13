@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from vega import cli as project
+from vega import package as project
 from vega.tasks.P1Z1 import agent
 from vega.tasks.P1Z1.package import FILES, build_archive
 

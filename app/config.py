@@ -30,6 +30,10 @@ class Settings(BaseModel):
     agent_max_planner_calls: int = Field(default=8, ge=1, le=100)
     llm_planner_max_tokens: int = Field(default=320, ge=256, le=2048)
     llm_planner_retry_max_tokens: int = Field(default=512, ge=256, le=2048)
+    llm_agent_plan_max_tokens: int = Field(default=1024, ge=512, le=8192)
+    llm_agent_plan_retry_max_tokens: int = Field(default=3072, ge=512, le=8192)
+    llm_agent_review_max_tokens: int = Field(default=1024, ge=512, le=4096)
+    llm_agent_review_retry_max_tokens: int = Field(default=2048, ge=512, le=4096)
     llm_enrichment_batch_size: int = Field(default=1, ge=1, le=20)
     llm_enrichment_max_tokens: int = Field(default=1800, ge=256, le=32768)
     llm_enrichment_retry_max_tokens: int = Field(default=3200, ge=256, le=32768)
@@ -47,6 +51,9 @@ class Settings(BaseModel):
             self.llm_enrichment_retry_max_tokens <= self.llm_enrichment_max_tokens
             or self.llm_brief_retry_max_tokens <= self.llm_brief_max_tokens
             or self.llm_planner_retry_max_tokens <= self.llm_planner_max_tokens
+            or self.llm_agent_plan_retry_max_tokens <= self.llm_agent_plan_max_tokens
+            or self.llm_agent_review_retry_max_tokens
+            <= self.llm_agent_review_max_tokens
             or self.llm_chat_retry_max_tokens <= self.llm_chat_max_tokens
         ):
             raise ValueError("Retry token budgets must exceed normal budgets")

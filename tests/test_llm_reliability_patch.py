@@ -154,7 +154,7 @@ def test_transport_retries_count_http_not_logical_attempts(rig):
 )
 def test_parser_failure_reaches_analyst_not_error_placeholder(web, service, error):
     client, app, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     llm.client, llm.connectivity = Mock(), "available"
     # Old path stopped at the first exception and never invoked the analyst.
     from app.llm_output import ChatResponseTruncated
@@ -184,7 +184,7 @@ def test_parser_failure_reaches_analyst_not_error_placeholder(web, service, erro
 
 def test_full_http_envelope_parser_truncation_then_answer(web, service, rig):
     client, app, llm = web
-    run = service.run(RunRequest(benchmark_id="demo-full"))
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
     _, real, http, _, _ = rig
     llm.client, llm.connectivity = real, "available"
     http.request.side_effect = [

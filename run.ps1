@@ -11,7 +11,15 @@ try {
     if ($command -notin @('agent', 'scan', 'deterministic', 'doctor', 'latest', 'ui', 'benchmarks')) { throw 'Use agent, scan, deterministic, doctor, latest, ui, or benchmarks.' }
     if ($command -eq 'ui') {
         Initialize-AgentImage
-        Start-AllBenchmarkLabs
+        Start-BenchmarkLab 'juice-shop'
+        $python = Get-Command py -ErrorAction SilentlyContinue
+        $pythonArgs = @('-3', '-m', 'scripts.lab_manager', (Join-Path $ProjectRoot 'runs/.lab-control'))
+        if (-not $python) {
+            $python = Get-Command python -ErrorAction SilentlyContinue
+            $pythonArgs = @('-m', 'scripts.lab_manager', (Join-Path $ProjectRoot 'runs/.lab-control'))
+        }
+        if (-not $python) { throw 'Python 3 is required for on-demand UI labs.' }
+        Start-Process -FilePath $python.Source -ArgumentList $pythonArgs -WorkingDirectory $ProjectRoot -WindowStyle Hidden | Out-Null
         # Recreate is intentional: Compose then reapplies changed .env values.
         # Bind-mounted runs/logs/reports remain untouched.
         Invoke-Docker compose --profile ui up -d --no-deps --force-recreate --wait --wait-timeout 180 ui

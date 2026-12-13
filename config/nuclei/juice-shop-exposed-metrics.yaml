@@ -1,0 +1,21 @@
+id: juice-shop-exposed-metrics
+info:
+  name: Juice Shop exposed Prometheus metrics
+  author: ai-security-agent
+  severity: low
+  tags: juice-shop,observability
+  description: >
+    The metrics endpoint exposes Prometheus data without authentication.
+    A non-metrics path is checked as a negative control.
+  remediation: Restrict metrics access to trusted monitoring clients.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/metrics-not-present"
+      - "{{BaseURL}}/metrics"
+    redirects: false
+    req-condition: true
+    matchers:
+      - type: dsl
+        dsl:
+          - 'status_code_2 == 200 && contains(body_2, "# HELP juiceshop_") && contains(body_2, "# TYPE juiceshop_") && !contains(body_1, "# HELP juiceshop_")'

@@ -1,5 +1,7 @@
 # Реестр учебных benchmark
 
+В UI единственная пользовательская цель — OWASP Juice Shop. Технические source regression, control сценарии и общий demo остаются доступными через CLI/API для разработчиков, но не участвуют в пользовательской оценке Juice Shop. Дополнительные лаборатории включаются только явными Compose profiles. Подробности и выбор методов описаны в [каталоге проверок](CHECKS.md), а эталон задач Juice Shop — в [отдельном контракте](JUICE_SHOP_BENCHMARK.md).
+
 `config/benchmarks.yaml` — единственный источник разрешённых benchmark. Запись
 проверяется Pydantic до запуска scanner. Chat и LLM не могут добавлять benchmark,
 URL, путь или Docker service.
@@ -19,6 +21,13 @@ URL, путь или Docker service.
 | `ssrf-lab` | FULL | 2 | локальная SSRF-симуляция |
 | `spoofing-sast` | SAST | 2 | только статические ARP/DNS-паттерны |
 | `security-key-lab` | FULL | 2 | только synthetic training key |
+| `sast-secrets` | SAST | 4 | синтетические секреты и PEM-кандидат с безопасными парами |
+| `nosqli-profile-catalog`, `nosqli-profile-catalog-safe` | DAST | — | положительный сценарий и отрицательный контроль первого MongoDB API |
+| `nosqli-profile-inventory`, `nosqli-profile-inventory-safe` | DAST | — | положительные и безопасные пары второго MongoDB API |
+| `nosqli-sast-matrix` | SAST | — | JS/TS корпус с отдельным acceptance contract |
+| `sast-sqli-variants`, `sast-sqli-hardening` | SAST | — | существующие SQLi regression-наборы |
+| `sast-lfi-variants`, `sast-rfi-variants` | SAST | — | существующие PHP regression-наборы |
+| `file-exposure` | SAST | — | синтетические Python/JS/PHP file-read пары |
 
 Baseline считает ожидаемые типы находок. Некоторые acceptance-тесты дополнительно
 проверяют число экземпляров и differential evidence.

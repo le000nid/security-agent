@@ -247,7 +247,10 @@ def test_service_report_and_repository(tmp_path, monkeypatch, variant, total, st
         tmp_path / "runs", client_factory=factory, preflight=Mock()
     ).run(
         RunRequest(
-            benchmark_id="nosqli-profile-catalog", mode="dast", llm_enabled=False
+            orchestration="scan",
+            benchmark_id="nosqli-profile-catalog",
+            mode="dast",
+            llm_enabled=False,
         )
     )
     repository = RunRepository(tmp_path / "runs")
@@ -347,7 +350,10 @@ def test_profile_results_available_through_web_api(tmp_path, monkeypatch):
     service = RunService(tmp_path / "runs", client_factory=factory, preflight=Mock())
     result = service.run(
         RunRequest(
-            benchmark_id="nosqli-profile-catalog", mode="dast", llm_enabled=False
+            orchestration="scan",
+            benchmark_id="nosqli-profile-catalog",
+            mode="dast",
+            llm_enabled=False,
         )
     )
     with TestClient(

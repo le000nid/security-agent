@@ -11,7 +11,7 @@
 Оба экспорта собираются одной командой:
 
 ```powershell
-python -m vega.cli build --all
+python -m vega.package build --all
 ```
 
 Результат: `vega/dist/security-agent-vega.zip` (базовый агент) и

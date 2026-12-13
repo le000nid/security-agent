@@ -45,9 +45,7 @@ function Start-BenchmarkLab([string]$Benchmark) {
     } elseif ($service -eq 'nosqli-mongo-api') {
         Invoke-Docker compose --profile nosqli-mongo up -d --build --wait --wait-timeout 180 $service
     } else {
-        Invoke-Docker compose up -d --build --wait --wait-timeout 180 $service
+        $profiles = if ($service -ne 'juice-shop') { @('--profile', 'lab') } else { @() }
+        Invoke-Docker compose @profiles up -d --build --wait --wait-timeout 180 $service
     }
-}
-function Start-AllBenchmarkLabs {
-    Invoke-Docker compose --profile nosqli-mongo --profile nosqli-portable up -d --build --wait --wait-timeout 180 juice-shop demo-full dan-lab nosqli-lab nosqli-mongo-api nosqli-portable-api ssrf-lab security-key-lab
 }

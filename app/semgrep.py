@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import yaml
+
 from app.models import Finding
 from app.resources import config_directory
 from app.scanner_env import scanner_environment
@@ -28,11 +30,13 @@ def _evidence(extra: dict) -> str:
 
 
 def run_semgrep(
-    source: Path, output: Path, *, extra_rules: Path | None = None, timeout: int = 900
+    source: Path,
+    output: Path,
+    *,
+    extra_rules: Path | None = None,
+    rule_ids: tuple[str, ...] | None = None,
+    timeout: int = 900,
 ) -> None:
-    local_configs = ["--config", str(RULES)]
-    if extra_rules is not None:
-        local_configs.extend(("--config", str(extra_rules)))
     source = validate_source_path(str(source))
     executable = shutil.which("semgrep")
     if not executable:
@@ -42,6 +46,24 @@ def run_semgrep(
         output.open("w", encoding="utf-8") as raw,
         TemporaryDirectory(prefix="semgrep-lab-") as home,
     ):
+        local_configs = ["--config", str(RULES)]
+        if rule_ids is not None:
+            rules = yaml.safe_load(RULES.read_text(encoding="utf-8"))["rules"]
+            selected = set(rule_ids)
+            if (
+                not selected
+                or len(selected) != len(rule_ids)
+                or not selected.issubset({rule["id"] for rule in rules})
+            ):
+                raise ValueError("invalid_semgrep_rule_selection")
+            subset = Path(home) / "selected-rules.yaml"
+            subset.write_text(
+                yaml.safe_dump({"rules": [r for r in rules if r["id"] in selected]}),
+                encoding="utf-8",
+            )
+            local_configs = ["--config", str(subset)]
+        if extra_rules is not None:
+            local_configs.extend(("--config", str(extra_rules)))
         try:
             result = subprocess.run(
                 [
