@@ -48,7 +48,7 @@ def validate_plan(
 
 def build_plan(client, state, settings) -> ResearchPlan:
     eligible = state.eligible_methods
-    full_scope = state.goal == DEFAULT_GOAL
+    full_scope = state.goal == DEFAULT_GOAL or bool(state.source_provenance)
     payload = {
         "goal": state.goal,
         "full_scope": full_scope,
@@ -57,6 +57,7 @@ def build_plan(client, state, settings) -> ResearchPlan:
             "validated_local_source": state.source_available,
             "local_http": state.target_available,
         },
+        "supporting_report_available": state.supporting_report is not None,
         "benchmark_available": state.benchmark_snapshot is not None,
     }
     schema = json.dumps(ResearchPlan.model_json_schema())

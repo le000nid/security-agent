@@ -45,6 +45,7 @@ const decisionSources = {
 };
 const errors = {
   agent_active_methods_not_executed: "Активные методы из плана не выполнялись.",
+  juice_shop_source_unverified: "Снимок маршрутов отсутствует либо его версия не подтверждена.",
   agent_target_not_registered: "Сетевые проверки агента доступны только для зарегистрированного стенда.",
   llm_unavailable:"LLM недоступен или подключение чата не проверено. Доступны локальные фильтры и обычное сканирование без ИИ.",
   llm_preflight_failed:"Проверка доступности LLM не пройдена.",
@@ -68,7 +69,7 @@ const errors = {
   chat_json_invalid:"ИИ вернул некорректный JSON. Подключение сохранено.",
   chat_schema_invalid:"Ответ ИИ не прошёл проверку структуры или ссылок на находки. Подключение сохранено.",
   chat_context_mismatch:"Контекст ответа не совпал с выбранным запуском или находкой.",
-  comparison_incomplete:"Для сравнения нужны два отчёта Juice Shop с полностью завершённым набором проверок и подтверждённой версией стенда.",
+  comparison_incomplete:"Нужны два полных отчёта. Для HTTP требуется подтверждённая версия Juice Shop, для SAST — отпечатки исходников, правил и набора просмотренных файлов.",
   comparison_mismatch:"Отчёты выполнены в разных условиях: проверьте стенд, версию, режим и набор методов.",
   comparison_order:"Выберите повторный запуск с более поздним временем начала.",
   proposal_expired:"Предложение устарело, отменено или уже использовано. Запросите новый запуск.",
@@ -244,10 +245,11 @@ $("orchestration").onchange = refreshSelection;
 async function loadBlueContexts() {
   const previous = $("blue-context").value;
   const runs = await api("/api/runs");
-  const eligible = runs.filter(run => run.benchmark_id === "juice-shop" && ["agent", "deterministic"].includes(run.orchestration) && (run.strategy || "red") === "red" && ["completed", "completed_with_warnings"].includes(run.status));
+  const eligible = runs.filter(run => (run.benchmark_id === "juice-shop" || run.mode === "sast" && run.static_scope) && ["agent", "deterministic"].includes(run.orchestration) && (run.strategy || "red") === "red" && ["completed", "completed_with_warnings"].includes(run.status));
   blueRuns = eligible;
   $("blue-context").replaceChildren(...eligible.map(run => Object.assign(node("option", run.run_id + " · " + (run.orchestration === "agent" ? "Red" : "сканирование") + " · находок: " + run.total), {value:run.run_id})));
   if (eligible.some(run => run.run_id === previous)) $("blue-context").value = previous;
+  else $("blue-context").value = eligible.find(run => run.benchmark_id === "juice-shop")?.run_id || eligible[0]?.run_id || "";
   updateStrategy();
 }
 function updateStrategy() {
@@ -255,7 +257,8 @@ function updateStrategy() {
   $("blue-context-label").hidden = !blue;
   $("blue-context").hidden = !blue;
   $("blue-lab").hidden = !blue;
-  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? !$("blue-context").value : !methods.some(method => method.agent_available && method.tool_available));
+  const baseline = blueRuns.find(run => run.run_id === $("blue-context").value);
+  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? baseline?.benchmark_id !== "juice-shop" : !methods.some(method => method.agent_available && method.tool_available));
   $("available-count").textContent = blue
     ? "Blue анализирует сохранённые результаты. Повторный локальный контроль не означает исправление кода."
     : methods.length ? methods.filter(method => method.agent_available && method.tool_available).length + " методов доступно агенту · " + methods.filter(method => method.availability === "available").length + " применимо к цели" : "Загрузка применимых проверок…";
@@ -267,7 +270,8 @@ $("blue-context").onchange = updateStrategy;
 function updateBlueFollowup() {
   const baseline = $("blue-context").value;
   const previous = $("blue-followup").value;
-  const later = blueRuns.filter(run => baseline && run.run_id.slice(0, 16) > baseline.slice(0, 16));
+  const original = blueRuns.find(run => run.run_id === baseline);
+  const later = blueRuns.filter(run => original && run.mode === original.mode && run.benchmark_id === original.benchmark_id && run.run_id.slice(0, 16) > baseline.slice(0, 16));
   $("blue-followup").replaceChildren(...later.map(run =>
     Object.assign(node("option", run.run_id), {value:run.run_id})));
   if (later.some(run => run.run_id === previous)) $("blue-followup").value = previous;
@@ -346,7 +350,7 @@ $("check-llm").onclick = async () => {
   catch (error) { fail(error); }
   finally { $("check-llm").disabled = false; }
 };
-async function startScan(ids, kind = "agent") {
+async function startScan(ids, kind = "agent", combine = false) {
   if (submitting || sessionStorage.getItem("activeJob")) return;
   submitting = true;
   notify(""); $("start").disabled = true; $("scan-all").disabled = true;
@@ -367,7 +371,8 @@ async function startScan(ids, kind = "agent") {
       benchmark_id:$("benchmark").value, orchestration:kind, strategy,
       context_run_id:strategy === "blue" ? $("blue-context").value : null,
       verify_defenses:strategy === "blue" && $("verify-defenses").checked,
-      method_ids:strategy === "blue" ? null : ids,
+      method_ids:strategy === "blue" || combine ? null : ids,
+      combine_sources:combine,
       llm_enabled:agent, include_evidence_in_llm:agent && $("evidence").checked,
       report_tone:$("tone").value, report_language:$("language").value,
       research_goal:agent ? ($("research-goal").value.trim() || (strategy === "blue" ? BLUE_GOAL : DEFAULT_GOAL)) : null
@@ -379,7 +384,7 @@ async function startScan(ids, kind = "agent") {
 $("scan-form").onsubmit = event => {
   event.preventDefault(); startScan([...selectedMethods], $("orchestration").value);
 };
-$("scan-all").onclick = () => startScan(methods.filter(m => m.agent_available && m.tool_available).map(m => m.id), "agent");
+$("scan-all").onclick = () => startScan(methods.filter(m => m.agent_available && m.tool_available).map(m => m.id), "agent", $("benchmark").value === "juice-shop" && $("strategy").value === "red");
 $("scan-only").onclick = () => startScan(methods.filter(m => m.availability === "available" && m.tool_available).map(m => m.id), "scan");
 function watchJob(id) {
   $("start").disabled = true; $("scan-all").disabled = true; sessionStorage.setItem("activeJob", id);
@@ -670,6 +675,17 @@ async function openRun(id) {
   const blockedMethods = methodResults.filter(item => ["approval_required", "policy_blocked"].includes(item.status));
   if (blockedMethods.length) $("run-meta").append(node("p", "Политика исключила методы: " + blockedMethods.map(item => names.get(item.id) || item.id).join(", ")));
   if (run.observation_counts) $("run-meta").append(node("p", "Статические совпадения: " + run.observation_counts.static_matches + " · HTTP-индикаторы: " + run.observation_counts.http_indicators));
+  if (run.source_provenance) {
+    const source = run.source_provenance;
+    $("run-meta").append(node("p", "Снимок исходников: " + source.origin + " / routes · версия образа " + (source.version || "неизвестна") + " · версия стенда " + (source.runtime_version || "неизвестна") + " · " + (source.version_verified ? "версии совпадают, анализ ограничен маршрутизацией" : "версия не подтверждена, SAST пропущен")));
+  }
+  if (run.static_scope) $("run-meta").append(node("p", "Файлов в отчёте Semgrep: " + run.static_scope.scanned_files + " · пропущено сканером: " + run.static_scope.skipped_files));
+  if (run.combined_evidence?.prior_run_id) {
+    $("run-meta").append(node("p", "Исторический HTTP-отчёт: " + run.combined_evidence.prior_run_id + " · отдельный контекст"));
+    for (const observation of run.combined_evidence.historical_observations) {
+      $("run-meta").append(node("p", observation.title + " · " + (observation.repeated_by ? "повтор того же наблюдения" : "только в сохранённом отчёте")));
+    }
+  }
   if (run.method_catalog_counts?.registered) $("run-meta").append(node("p", "Зарегистрировано методов: " + run.method_catalog_counts.registered + " · применимо: " + run.method_catalog_counts.applicable + " · разрешено агенту: " + run.method_catalog_counts.agent_allowed + " · завершено: " + run.methods_completed));
   const technical = node("details");
   technical.append(node("summary", "Технический лог методов · " + methodResults.filter(item => item.status === "completed").length + " / " + (run.selected_methods?.length || methodResults.length) + " выполнено"));

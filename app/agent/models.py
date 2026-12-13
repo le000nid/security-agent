@@ -107,6 +107,9 @@ class AgentState(BaseModel):
     blue_plan: dict | None = None
     verify_defenses: bool = False
     defensive_controls: list[dict] = Field(default_factory=list)
+    source_provenance: dict | None = None
+    static_scope: dict | None = None
+    supporting_report: dict | None = None
     mode: Literal["sast", "dast", "full"] | None = None
     benchmark_id: str | None = None
     benchmark_name: str | None = None

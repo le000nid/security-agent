@@ -9,6 +9,7 @@ from app.agent.models import AgentState, Status
 from app.juice_benchmark import evaluate_juice_shop
 from app.parser import save_findings
 from app.report import _inline, generate_markdown_report
+from app.research_sources import combined_evidence
 from app.resources import config_directory
 from app.runs import RunPaths
 from app.safe_logging import redact, redact_data
@@ -80,6 +81,12 @@ def write_reports(
         "findings_origin": "saved_context" if state.context_run_id else "current_run",
         "blue_plan": state.blue_plan,
         "defensive_controls": state.defensive_controls,
+        "source_provenance": state.source_provenance,
+        "static_scope": state.static_scope,
+        "supporting_report": state.supporting_report,
+        "combined_evidence": combined_evidence(
+            state.findings, state.source_provenance, state.supporting_report
+        ),
         "benchmark_id": state.benchmark_id,
         "benchmark_name": state.benchmark_name,
         "nosqli_profiles": state.nosqli_profiles,
@@ -241,7 +248,14 @@ def write_reports(
             f"unmapped indicators={benchmark['potential_indicators']}. "
             "Scanner detections do not imply Score Board completion or exploitability."
         )
-    if state.same_application:
+    if state.source_provenance:
+        source = state.source_provenance
+        scope.append(
+            "Source snapshot: " + _inline(source["origin"]) + " / routes; "
+            f"version={source.get('version') or 'unknown'}; runtime={source.get('runtime_version') or 'unknown'}; "
+            f"version verified={source['version_verified']}; complete application=False."
+        )
+    elif state.same_application:
         scope.append(
             "SAST and DAST correspond to the same application project in the trusted benchmark registry."
         )
@@ -257,6 +271,11 @@ def write_reports(
                     f"- {_inline(example['model'])} / {_inline(control['id'])}: "
                     f"before={control['before_passed']}; after={control['after_passed']}"
                 )
+    if state.supporting_report:
+        scope.append(
+            f"Historical HTTP report: {state.supporting_report['run_id']}. "
+            "Historical findings are context only and do not enter current benchmark counts."
+        )
     if state.last_error:
         scope.append(
             f"Last error: {_inline(state.last_error_code or 'run_error')} — {_inline(state.last_error)}"

@@ -15,6 +15,7 @@ from app.events import RunEvent, emit
 from app.knowledge import ground_cwe_mentions
 from app.llm_output import LLMError, validate_output
 from app.models import finding_sort_key
+from app.research_sources import combined_evidence
 from app.safe_logging import redact
 
 BLUE_GOAL = "Проанализируй сохранённые находки и предложи проверяемый план исправлений."
@@ -39,6 +40,8 @@ BLUE_PROMPT = (
     "For static reviews, separate scanner confidence from runtime reachability and "
     "propose checks of trusted input boundaries without assuming a reachable path. "
     "Reference material is background only; cite only supplied CWE IDs. "
+    "Distinguish current static matches, HTTP observations and historical-only items. "
+    "Use synthetic results only for the corresponding synthetic properties. "
     "Choose at most one supplied verification "
     "method ID or null. The check repeats an existing reviewed local scanner "
     "template; it establishes a baseline, not that a fix was applied. Source code "
@@ -55,6 +58,10 @@ def build_blue_plan(client, state: AgentState, settings: Settings) -> BluePlan:
         "context_run_id": state.context_run_id,
         "source_available": state.source_available,
         "observation_context": context,
+        "combined_evidence": combined_evidence(
+            selected, state.source_provenance, state.supporting_report
+        ),
+        "synthetic_controls_requested": state.verify_defenses,
         "total_findings": len(state.findings),
         "findings": [
             {

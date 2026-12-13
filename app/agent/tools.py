@@ -1,5 +1,7 @@
 """Fixed registry. Tool arguments originate exclusively in validated application state."""
 
+import hashlib
+import json
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ from app.llm_output import LLMError
 from app.nosqli.scanner import scan_profiles
 from app.nuclei import run_nuclei
 from app.parser import parse_nuclei_jsonl
+from app.research_sources import source_digest
 from app.resources import config_directory
 from app.runs import RunPaths
 from app.semgrep import parse_semgrep_json, run_semgrep
@@ -174,16 +177,40 @@ class ToolRegistry:
 
     def _sast(self, state: AgentState) -> ToolResult:
         raw = self.paths.logs / "raw_semgrep.json"
+        source = Path(state.source_path)
+        try:
+            fingerprint = source_digest(source)
+        except (OSError, ValueError):
+            fingerprint = None
         selected = tuple(
             method.removeprefix("sast:")
             for method in state.selected_methods
             if method.startswith("sast:")
         )
         if selected:
-            run_semgrep(Path(state.source_path), raw, rule_ids=selected)
+            run_semgrep(source, raw, rule_ids=selected)
         else:
-            run_semgrep(Path(state.source_path), raw)
+            run_semgrep(source, raw)
         findings = parse_semgrep_json(raw)
+        try:
+            data = json.loads(raw.read_text(encoding="utf-8-sig"))
+            scanned = sorted(data["paths"]["scanned"])
+            if not fingerprint or fingerprint != source_digest(source):
+                raise ValueError("source_scope_changed")
+            state.static_scope = {
+                "source_digest": fingerprint,
+                "rules_digest": hashlib.sha256(
+                    (config_directory() / "semgrep.yaml").read_bytes()
+                ).hexdigest(),
+                "scanner_version": data.get("version"),
+                "scanned_files": len(scanned),
+                "scanned_digest": hashlib.sha256(
+                    json.dumps(scanned).encode()
+                ).hexdigest(),
+                "skipped_files": len(data["paths"].get("skipped") or ()),
+            }
+        except (OSError, ValueError, TypeError, KeyError):
+            state.static_scope = None
         counts = Counter(finding.method_id for finding in findings)
         return ToolResult(
             tool=Action.RUN_SAST,

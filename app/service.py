@@ -24,6 +24,7 @@ from app.models import Finding
 from app.preflight import check_target_reachable
 from app.presentation import run_banner
 from app.repository import RunId, RunRepository
+from app.research_sources import juice_source, prior_http_report
 from app.runs import RunPaths
 from app.validation import validate_source_path, validate_target_url
 
@@ -36,6 +37,7 @@ class RunRequest(BaseModel):
     strategy: Literal["red", "blue"] = "red"
     context_run_id: RunId | None = None
     verify_defenses: bool = False
+    combine_sources: bool = False
     llm_enabled: bool = True
     include_evidence_in_llm: bool = False
     report_tone: ReportTone | None = None
@@ -63,6 +65,14 @@ class RunRequest(BaseModel):
             raise ValueError("red_context_not_allowed")
         if self.verify_defenses and self.strategy != "blue":
             raise ValueError("defensive_controls_require_blue")
+        if self.combine_sources and (
+            self.benchmark_id != "juice-shop"
+            or self.strategy != "red"
+            or self.orchestration != "agent"
+            or self.method_ids is not None
+            or self.mode not in (None, "dast")
+        ):
+            raise ValueError("combined_research_requires_juice_shop_red")
         return self
 
 
@@ -246,6 +256,9 @@ class RunService:
             context_run_id=request.context_run_id,
             verify_defenses=request.verify_defenses,
             context_benchmark=context.get("juice_shop_benchmark") if context else None,
+            source_provenance=context.get("source_provenance") if context else None,
+            static_scope=context.get("static_scope") if context else None,
+            supporting_report=context.get("supporting_report") if context else None,
             findings=context_findings,
             mode=mode,
             benchmark_id=benchmark.id if benchmark else None,
@@ -367,6 +380,8 @@ class RunService:
                 state.benchmark_snapshot = self.catalog_fetcher(target)
             except (ValueError, OSError, httpx.HTTPError):
                 state.warnings.append("juice_shop_catalog_unavailable")
+        if request.combine_sources:
+            self._combine_juice_sources(state)
         client = None
         if request.llm_enabled:
             try:
@@ -403,6 +418,41 @@ class RunService:
         else:
             run_deterministic(state, registry)
         return self._result(state, paths, observer)
+
+    def _combine_juice_sources(self, state: AgentState) -> None:
+        source, state.source_provenance = juice_source(state.benchmark_snapshot)
+        state.supporting_report = prior_http_report(
+            RunRepository(self.runs_dir), state.target_url, state.benchmark_snapshot
+        )
+        if not source:
+            state.warnings.append("juice_shop_source_unverified")
+        else:
+            state.mode = "full"
+            state.same_application = True
+            state.source_path = source
+            state.source_validated = state.source_available = True
+            state.sast_status = Status.NOT_STARTED
+            http_count = len(state.eligible_methods)
+            for method in self.methods.list():
+                if (
+                    method.tool != "semgrep"
+                    or "typescript" not in method.supported_technologies
+                ):
+                    continue
+                state.eligible_methods.append(
+                    {
+                        "id": method.id,
+                        "name": method.name_ru,
+                        "category": method.category,
+                        "type": "sast",
+                        "execution_policy": "passive",
+                        "limitations": "Version-matched routes snapshot; other source directories excluded.",
+                    }
+                )
+            state.selected_methods = [item["id"] for item in state.eligible_methods]
+            static_count = len(state.eligible_methods) - http_count
+            state.method_catalog_counts["applicable"] += static_count
+            state.method_catalog_counts["agent_allowed"] += static_count
 
     @staticmethod
     def _result(

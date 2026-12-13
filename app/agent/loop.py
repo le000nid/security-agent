@@ -232,7 +232,9 @@ def run_agent(
             if not isinstance(plan, ResearchPlan):
                 raise LLMError("planner", "plan_schema_invalid")
             state.research_plan = validate_plan(
-                plan, state.eligible_methods, full_scope=state.goal == DEFAULT_GOAL
+                plan,
+                state.eligible_methods,
+                full_scope=state.goal == DEFAULT_GOAL or bool(state.source_provenance),
             )
             state.selected_methods = plan.method_ids
             state.trace.append(

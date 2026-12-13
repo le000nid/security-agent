@@ -1,4 +1,4 @@
-"""Compare saved, completed HTTP observations without inferring remediation."""
+"""Compare saved observations from equivalent, completed scanner scopes."""
 
 from app.repository import RunRepository
 
@@ -9,17 +9,43 @@ def _scope(run: dict) -> tuple:
     if (
         not isinstance(benchmark, dict)
         or not isinstance(stages, dict)
-        or run.get("benchmark_id") != "juice-shop"
-        or run.get("mode") != "dast"
         or run.get("strategy", "red") != "red"
         or run.get("context_run_id")
         or run.get("status") not in {"completed", "completed_with_warnings"}
-        or stages.get("dast") != "completed"
-        or not benchmark.get("runtime_verified")
-        or not benchmark.get("runtime_version")
         or not run.get("version")
-        or not run.get("target_url")
     ):
+        raise ValueError("comparison_incomplete")
+    mode = run.get("mode")
+    if mode == "sast":
+        scope = run.get("static_scope")
+        if (
+            stages.get("sast") != "completed"
+            or not isinstance(scope, dict)
+            or not run.get("source_path")
+            or scope.get("skipped_files") != 0
+            or not all(
+                scope.get(k)
+                for k in (
+                    "source_digest",
+                    "rules_digest",
+                    "scanner_version",
+                    "scanned_files",
+                    "scanned_digest",
+                )
+            )
+        ):
+            raise ValueError("comparison_incomplete")
+        subject = (run["source_path"], scope)
+    elif (
+        mode == "dast"
+        and run.get("benchmark_id") == "juice-shop"
+        and stages.get("dast") == "completed"
+        and benchmark.get("runtime_verified")
+        and benchmark.get("runtime_version")
+        and run.get("target_url")
+    ):
+        subject = (run["target_url"], benchmark["runtime_version"])
+    else:
         raise ValueError("comparison_incomplete")
     results = run.get("method_results")
     selected = run.get("selected_methods")
@@ -40,9 +66,10 @@ def _scope(run: dict) -> tuple:
     if len(set(methods)) != len(methods) or methods != tuple(sorted(selected)):
         raise ValueError("comparison_incomplete")
     return (
-        run["target_url"],
+        mode,
+        run.get("benchmark_id"),
+        subject,
         run["version"],
-        benchmark["runtime_version"],
         run.get("orchestration"),
         methods,
     )

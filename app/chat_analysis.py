@@ -194,6 +194,16 @@ def analysis_input(
             "coverage": {"supplied": len(subset), "total": len(findings)},
             "references": finding_references(subset),
             "static_reviews": static_reviews(subset),
+            **(
+                {"synthetic_control_results": summary["defensive_controls"]}
+                if summary.get("defensive_controls")
+                else {}
+            ),
+            **(
+                {"combined_evidence": summary["combined_evidence"]}
+                if summary.get("combined_evidence")
+                else {}
+            ),
             "question_references": [
                 {
                     "id": ref.id,

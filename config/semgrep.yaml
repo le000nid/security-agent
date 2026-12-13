@@ -188,8 +188,10 @@ rules:
   - javascript
   - typescript
   severity: WARNING
-  message: Runtime evaluation of a string requires manual review.
-  pattern: eval(...)
+  message: Runtime evaluation of a nonliteral expression requires manual review.
+  patterns:
+  - pattern: eval($EXPR)
+  - pattern-not: eval("...")
   metadata:
     category: code-injection
     confidence: HIGH

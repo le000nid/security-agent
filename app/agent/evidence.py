@@ -50,6 +50,8 @@ def evidence_context(
         groups[finding["normalized_category"] or finding["category"]].append(
             finding["id"]
         )
+    references = finding_references(sample)
+    sources = {finding["id"]: finding["source"] for finding in sample}
     return {
         "origin_run_id": origin_run_id,
         "origin_started_at": recorded_at,
@@ -69,7 +71,16 @@ def evidence_context(
             for category, ids in groups.items()
             if len(ids) > 1
         ],
-        "references": finding_references(sample),
+        "references": references,
+        "cross_source_hypotheses": [
+            {
+                "reference_id": ref["id"],
+                "finding_ids": ref["finding_ids"],
+                "status": "shared_category_only",
+            }
+            for ref in references
+            if {sources[id_] for id_ in ref["finding_ids"]} == {"SAST", "DAST"}
+        ],
         "static_reviews": static_reviews(sample),
         "exploitation_verified": False,
     }

@@ -10,6 +10,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@${NUCLEI_VERSION} && \
     mkdir -p /out && find /go/bin -type f -name nuclei -exec cp {} /out/nuclei \;
 
+FROM --platform=$BUILDPLATFORM bkimminich/juice-shop:v20.2.0 AS juice-source
 FROM python:3.11.14-slim-bookworm
 WORKDIR /agent
 ARG SEMGREP_VERSION=1.120.0
@@ -22,6 +23,8 @@ COPY app ./app
 COPY config ./config
 COPY benchmark ./benchmark
 COPY targets ./targets
+COPY --from=juice-source /juice-shop/package.json /opt/juice-shop-source/package.json
+COPY --from=juice-source /juice-shop/routes /opt/juice-shop-source/routes
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . && \
     useradd --uid 1000 --create-home agent && \

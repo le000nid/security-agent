@@ -120,6 +120,7 @@ def brief_input(state: "AgentState") -> dict:
     from app.agent.evidence import evidence_context
     from app.juice_benchmark import evaluate_juice_shop
     from app.models import SEVERITY_ORDER, finding_sort_key
+    from app.research_sources import combined_evidence
 
     benchmark = (
         state.context_benchmark
@@ -211,6 +212,20 @@ def brief_input(state: "AgentState") -> dict:
             else None,
             "observation_context": evidence_context(
                 state.findings, benchmark, state.context_run_id
+            ),
+            **(
+                {"synthetic_control_results": state.defensive_controls}
+                if state.defensive_controls
+                else {}
+            ),
+            **(
+                {
+                    "combined_evidence": combined_evidence(
+                        state.findings, state.source_provenance, state.supporting_report
+                    )
+                }
+                if state.source_provenance or state.supporting_report
+                else {}
             ),
             "findings": [
                 {

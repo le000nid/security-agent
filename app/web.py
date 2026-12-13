@@ -34,6 +34,7 @@ class ScanRequest(BaseModel):
     strategy: Literal["red", "blue"] = "red"
     context_run_id: RunId | None = None
     verify_defenses: bool = False
+    combine_sources: bool = False
     llm_enabled: bool = True
     include_evidence_in_llm: bool = False
     report_tone: Literal["professional", "concise", "funny"] = "professional"

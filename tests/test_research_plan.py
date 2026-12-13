@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from app.agent.loop import review_observations
-from app.agent.models import AgentState, Status
+from app.agent.models import Action, AgentAction, AgentState, Status
 from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan, validate_plan
 from app.agent.tools import ToolRegistry
 from app.agent.verification import choose_verification
@@ -257,6 +257,71 @@ def test_focused_plan_chooses_registered_subset(tmp_path, monkeypatch):
     )
     assert len(result.summary["selected_methods"]) == 1
     assert len(result.summary["method_results"]) == 1
+
+
+def test_combined_plan_runs_both_sources_and_keeps_history_out_of_findings(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "route.ts").write_text("export {};")
+    client = PlanClient()
+    service = _service(tmp_path, monkeypatch, client)
+    service.catalog_fetcher = lambda _: {
+        "verified": True,
+        "version": "20.2.0",
+        "challenges": [],
+    }
+    monkeypatch.setattr(
+        "app.service.juice_source",
+        lambda _: (
+            str(source),
+            {"origin": "local fixture", "version_verified": True},
+        ),
+    )
+    monkeypatch.setattr(
+        "app.service.prior_http_report",
+        lambda *args: {
+            "run_id": "previous",
+            "total": 1,
+            "observations": [{"id": "previous-finding", "signature": "older"}],
+        },
+    )
+
+    def fake_semgrep(_source, output, **kwargs):
+        assert kwargs["rule_ids"]
+        output.write_text(
+            json.dumps(
+                {
+                    "results": [],
+                    "errors": [],
+                    "paths": {"scanned": ["route.ts"]},
+                }
+            )
+        )
+
+    monkeypatch.setattr("app.agent.tools.run_semgrep", fake_semgrep)
+    # The mock model also needs to handle two independent runnable stages.
+    planner = service.planner_factory(client)
+    monkeypatch.setattr(
+        planner,
+        "choose",
+        lambda state, _: AgentAction(
+            action=Action.RUN_SAST,
+            reasoning_short="Start with the local source snapshot",
+        ),
+    )
+    service.planner_factory = lambda _: planner
+    result = service.run(RunRequest(benchmark_id="juice-shop", combine_sources=True))
+    summary = json.loads(
+        (tmp_path / "runs" / result.run_id / "reports" / "summary.json").read_text()
+    )
+    assert summary["stages"]["sast"] == summary["stages"]["dast"] == "completed"
+    assert result.findings_count == 0
+    assert (
+        summary["combined_evidence"]["historical_observations"][0]["relation"]
+        == "historical_only"
+    )
 
 
 def test_active_only_plan_reports_skip_without_dispatch(tmp_path, monkeypatch):
