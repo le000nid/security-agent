@@ -26,6 +26,6 @@ def search_sort(request, cursor):
     return cursor.execute(statement, (query,))
 
 
-def load_preferences(data):
+def load_preferences(request):
     # ruleid: python-unsafe-pickle-deserialization
-    return pickle.loads(data)
+    return pickle.loads(request.get_data())

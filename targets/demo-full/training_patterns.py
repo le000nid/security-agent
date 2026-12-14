@@ -12,12 +12,12 @@ def training_secret():
     return api_key
 
 
-def unsafe_command(command):
-    return subprocess.run(command, shell=True)
+def unsafe_command(request):
+    return subprocess.run(request.form.get("command"), shell=True)
 
 
-def unsafe_deserialization(data):
-    return pickle.loads(data)
+def unsafe_deserialization(request):
+    return pickle.loads(request.get_data())
 
 
 def debug_example(app):

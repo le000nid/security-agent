@@ -126,6 +126,17 @@ CONTROLLED_SAST_RULES = {
     "javascript-nosqli-untrusted-filter",
     "javascript-nosqli-untrusted-pipeline",
 }
+SAMPLE_CONTROL_RULES = {
+    "python-debug-enabled",
+    "python-subprocess-shell-true",
+    "python-unsafe-pickle-deserialization",
+    "python-obvious-hardcoded-secret",
+    "python-tls-verification-disabled",
+    "javascript-tls-verification-disabled",
+    "javascript-obvious-hardcoded-secret",
+    "javascript-child-process-exec",
+    "javascript-eval-usage",
+}
 
 # Reviewed source sets with scanner acceptance contracts outside config/expected/.
 CURATED_SCENARIOS: dict[str, frozenset[str]] = {
@@ -416,6 +427,9 @@ class MethodRegistry:
                     and method.id in measured_juice_methods
                     or benchmark.id == "nosqli-sast-matrix"
                     and method.id in CURATED_SCENARIOS["nosqli-sast-matrix"]
+                    or benchmark.id == "sample-sast"
+                    and method.tool == "semgrep"
+                    and method.scanner_ref in SAMPLE_CONTROL_RULES
                     or method.tool == "semgrep"
                     and method.safe_controls
                     and benchmark.source_path

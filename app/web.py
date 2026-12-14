@@ -243,6 +243,7 @@ def create_app(
                             "dependency_inventory",
                             "defensive_controls",
                             "observation_counts",
+                            "method_results",
                             "llm_usage",
                             "llm_components",
                         )

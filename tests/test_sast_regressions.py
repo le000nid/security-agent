@@ -10,6 +10,7 @@ from benchmark import verify_sast_regressions as runner
 @pytest.fixture
 def fake_checks(monkeypatch):
     monkeypatch.setattr(runner, "check_baseline", lambda *_: {"detected_rule_ids": 6})
+    monkeypatch.setattr(runner, "check_sample", lambda *_: {"negative_files": 2})
     calls = []
 
     def variants(_targets, _output, name, _count, _verifier):
@@ -27,6 +28,7 @@ def test_all_checks_are_recorded(tmp_path, fake_checks):
     report = runner.run_all(tmp_path, tmp_path / "output")
     assert report["status"] == "passed"
     assert set(report["checks"]) == {
+        "sample-sast",
         "sast-contours",
         "sast-secrets",
         "sast-sqli-hardening",
@@ -40,14 +42,16 @@ def test_all_checks_are_recorded(tmp_path, fake_checks):
     assert json.loads((tmp_path / "output/summary.json").read_text()) == report
 
 
-@pytest.mark.parametrize("failure", ["baseline", "variants", "contract"])
+@pytest.mark.parametrize("failure", ["sample", "baseline", "variants", "contract"])
 def test_failure_is_saved_and_other_checks_continue(
     tmp_path, monkeypatch, fake_checks, failure
 ):
     def broken(*_args):
         raise ValueError("injected acceptance failure")
 
-    if failure == "baseline":
+    if failure == "sample":
+        monkeypatch.setattr(runner, "check_sample", broken)
+    elif failure == "baseline":
         monkeypatch.setattr(runner, "check_baseline", broken)
     elif failure == "variants":
         monkeypatch.setattr(runner, "check_variants", broken)
@@ -58,7 +62,7 @@ def test_failure_is_saved_and_other_checks_continue(
     (output / "summary.json").write_text('{"status":"passed"}')
     report = runner.run_all(tmp_path, output)
     assert report["status"] == "failed"
-    assert len(report["checks"]) == 8
+    assert len(report["checks"]) == 9
     assert any(check["status"] == "passed" for check in report["checks"].values())
     assert any(
         check.get("error") == "injected acceptance failure"

@@ -338,9 +338,13 @@ async function loadBenchmarkDashboard() {
     const stands = (await api("/api/benchmarks")).filter(stand => stand.id !== "demo-full");
     select.replaceChildren(...stands.map(stand => Object.assign(node("option", stand.name), {value:stand.id})));
   }
-  await Promise.all([renderBenchmarkInventory(), renderBenchmarkMeasurements()]);
+  const results = await api("/api/benchmark-results");
+  benchmarkRuns = results.runs;
+  await renderBenchmarkInventory();
+  renderBenchmarkMeasurements(results);
 }
 let inventoryRequest = 0;
+let benchmarkRuns = [];
 async function renderBenchmarkInventory() {
   const request = ++inventoryRequest;
   const selected = $("benchmark-stand").value;
@@ -349,6 +353,9 @@ async function renderBenchmarkInventory() {
   if (request !== inventoryRequest) return;
   const groups = node("details");
   groups.append(node("summary", "Матрица применимости · " + catalog.length + " методов"));
+  const recent = benchmarkRuns.find(run => run.benchmark_id === selected && run.method_results?.length);
+  const observed = new Map((recent?.method_results || []).map(result => [result.id, result]));
+  if (recent) groups.append(node("p", "Результаты из запуска " + recent.run_id));
   for (const method of catalog) {
     const detail = node("details");
     detail.append(node("summary", method.name_ru + " · " + method.id),
@@ -356,16 +363,40 @@ async function renderBenchmarkInventory() {
       node("p", method.availability !== "available" ? methodAvailability(method) : !method.tool_available ? "Инструмент не установлен" : method.agent_available ? "Доступно агенту" : "Только инструментальный режим"),
       node("p", "Положительные примеры: " + (method.positive_targets.join(", ") || "не указаны")),
       node("p", "Отрицательные примеры: " + (method.negative_control_targets.join(", ") || "не указаны")),
+      node("p", observed.has(method.id) ? "Выполнение: " + observed.get(method.id).status +
+        " · совпадений: " + (observed.get(method.id).findings_count ?? "—") : "Результат выполнения для этого запуска отсутствует."),
       node("p", method.applicability));
     groups.append(detail);
   }
   $("benchmark-inventory").replaceChildren(groups);
 }
-async function renderBenchmarkMeasurements() {
-  const results = await api("/api/benchmark-results");
+function renderBenchmarkMeasurements(results) {
   const measurements = $("benchmark-measurements");
   measurements.replaceChildren(node("h2", "Независимые измерения"));
   if (!results.measurements.length) measurements.append(node("p", "Сохранённых независимых измерений пока нет."));
+  const score = value => value == null ? "—" : value.toFixed(2);
+  const comparable = new Map();
+  for (const record of results.measurements.filter(item => item.kind === "detector_accuracy")) {
+    const key = JSON.stringify([record.dataset, record.version, record.archive_sha256, record.cases, record.conditions]);
+    const records = comparable.get(key) || [];
+    if (!records.some(previous => JSON.stringify(previous.analyzer) === JSON.stringify(record.analyzer))) records.push(record);
+    comparable.set(key, records);
+  }
+  for (const records of comparable.values()) {
+    if (records.length < 2) continue;
+    const after = records[0];
+    const before = records.at(-1);
+    const card = node("article", undefined, "card");
+    card.append(node("h3", "Сравнение: " + after.dataset),
+      node("p", "До: Semgrep " + before.analyzer.version + " · после: Semgrep " + after.analyzer.version));
+    for (const [category, metric] of Object.entries(after.by_category)) {
+      const previous = before.by_category[category];
+      if (!previous) continue;
+      card.append(node("p", category + " · " + ["precision", "recall", "f1"].map(key =>
+        key.toUpperCase() + " " + score(previous[key]) + " → " + score(metric[key])).join(" · ")));
+    }
+    measurements.append(card);
+  }
   for (const record of results.measurements) {
     const card = node("article", undefined, "card");
     card.append(node("h3", record.dataset + " · " + record.version), node("p", record.recorded_at), node("p", record.conditions));
@@ -373,13 +404,27 @@ async function renderBenchmarkMeasurements() {
     if (analyzerVersion) card.append(node("p", "Semgrep " + analyzerVersion));
     if (Number.isFinite(record.seconds)) card.append(node("p", "Время выполнения: " + record.seconds.toFixed(2) + " с"));
     if (record.by_category) for (const [category, metric] of Object.entries(record.by_category)) {
-      const score = value => value == null ? "—" : value.toFixed(2);
       card.append(node("p", category + ": TP " + metric.tp + " · FP " + metric.fp + " · TN " + metric.tn + " · FN " + metric.fn +
         " · Precision " + score(metric.precision) + " · Recall " + score(metric.recall) + " · F1 " + score(metric.f1)));
     }
     if (record.kind === "coding_challenges") card.append(node("p",
       "В каталоге: " + record.official_catalog + " · есть разметка в снимке: " + record.challenges_with_labels_in_snapshot +
-      " · в просмотренных файлах: " + record.labeled_challenges_in_scanned_files + " · совпадений по строке: " + record.same_line_overlaps));
+      " · в просмотренных файлах: " + record.labeled_challenges_in_scanned_files + " · совпадений по начальной строке: " + record.same_line_overlaps +
+      " · по диапазону: " + (record.location_overlaps ?? "—") + " · по классу: " +
+      (record.classified_detections ?? "—") + " из " + (record.locations_with_reviewed_class ?? "—") + " вручную сопоставленных мест"));
+    if (record.kind === "defensive_regression") {
+      const {before, after} = record.controls;
+      card.append(node("p", "Статические совпадения: " + before.static_matches + " → " + after.static_matches),
+        node("p", "Защитный контроль: " + (record.verified ? "пройден, штатное поведение сохранено" : "не пройден")),
+        node("p", record.recommendation));
+    }
+    if (record.kind === "dependency_inventory") {
+      const {inventory, assessment} = record;
+      card.append(node("p", "Зафиксировано прямых: " + inventory.locked_direct + " · транзитивных: " + inventory.locked_transitive),
+        node("p", "Дата снимка бюллетеней " + assessment.database_date + " · записей: " + assessment.advisories +
+          " · совпадений: " + assessment.matches.length + " · пропущено диапазонов: " +
+          (assessment.range_entries_not_evaluated ?? "—") + " · охват частичный"));
+    }
     measurements.append(card);
   }
   const history = $("benchmark-history");
@@ -761,7 +806,12 @@ async function openRun(id) {
     const source = run.source_provenance;
     $("run-meta").append(node("p", "Исходники: " + (source.scope === "routes" ? "маршруты" : "сервер, клиент и конфигурация") + " · версия снимка " + (source.version || "неизвестна") + " · версия стенда " + (source.runtime_version || "неизвестна") + " · " + (source.version_verified ? "версии совпадают" : "версия не подтверждена, SAST пропущен")));
   }
-  if (run.dependency_inventory) $("run-meta").append(node("p", "Объявлений зависимостей: " + run.dependency_inventory.declarations + ". Без проверки установленных версий и бюллетеней."));
+  if (run.dependency_inventory) {
+    const inventory = run.dependency_inventory;
+    $("run-meta").append(node("p", "Объявлений зависимостей: " + inventory.declarations +
+      " · зафиксировано прямых: " + (inventory.locked_direct ?? "—") +
+      " · транзитивных: " + (inventory.locked_transitive ?? "—") + ". Установленные версии и бюллетени требуют отдельной проверки."));
+  }
   if (run.static_scope) $("run-meta").append(node("p", "Файлов в отчёте Semgrep: " + run.static_scope.scanned_files + " · пропущено сканером: " + run.static_scope.skipped_files));
   if (run.combined_evidence?.prior_run_id) {
     $("run-meta").append(node("p", "Исторический HTTP-отчёт: " + run.combined_evidence.prior_run_id + " · отдельный контекст"));

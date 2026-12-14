@@ -58,17 +58,7 @@ def evaluate(archive: Path) -> dict:
             raise ValueError("incomplete_sample")
         raw = Path(working) / "raw.json"
         run_semgrep(source, raw, rule_ids=tuple(sorted(set.union(*RULE_MAP.values()))))
-        observations = parse_semgrep_json(raw)
-        result = json.loads(raw.read_text(encoding="utf-8"))
-        scanned = {Path(path).stem for path in result["paths"]["scanned"]}
-        if scanned != set(cases):
-            raise ValueError("incomplete_sample_scan")
-        reported = {
-            Path(f.location.rsplit(":", 1)[0]).stem
-            for f in observations
-            if (case := cases.get(Path(f.location.rsplit(":", 1)[0]).stem))
-            and f.title.rsplit(".", 1)[-1] in RULE_MAP[case[0]]
-        }
+        scores, version = score_cases(raw, cases)
     return {
         "dataset": "OWASP BenchmarkPython",
         "version": "0.1",
@@ -76,15 +66,36 @@ def evaluate(archive: Path) -> dict:
         "source": f"https://github.com/OWASP-Benchmark/BenchmarkPython/tree/{COMMIT}",
         "license": "GPL-3.0",
         "archive_sha256": SHA256,
-        "analyzer": {
-            "tool": "semgrep",
-            "version": result.get("version"),
-            "rules_sha256": hashlib.sha256(RULES.read_bytes()).hexdigest(),
-            "rules": {k: sorted(v) for k, v in RULE_MAP.items()},
-        },
+        "analyzer": analyzer_metadata(version),
         "conditions": "First six files per category and label in the pinned official CSV; only case files scanned; no app execution or LLM.",
         "cases": len(cases),
-        "by_category": {
+        "by_category": scores,
+    }
+
+
+def analyzer_metadata(version: str) -> dict:
+    return {
+        "tool": "semgrep",
+        "version": version,
+        "rules_sha256": hashlib.sha256(RULES.read_bytes()).hexdigest(),
+        "rules": {k: sorted(v) for k, v in RULE_MAP.items()},
+    }
+
+
+def score_cases(raw: Path, cases: dict[str, tuple[str, bool]]) -> tuple[dict, str]:
+    observations = parse_semgrep_json(raw)
+    result = json.loads(raw.read_text(encoding="utf-8"))
+    scanned = {Path(path).stem for path in result["paths"]["scanned"]}
+    if scanned != set(cases) or len(result["paths"]["scanned"]) != len(cases):
+        raise ValueError("incomplete_sample_scan")
+    reported = {
+        Path(f.location.rsplit(":", 1)[0]).stem
+        for f in observations
+        if (case := cases.get(Path(f.location.rsplit(":", 1)[0]).stem))
+        and f.title.rsplit(".", 1)[-1] in RULE_MAP[case[0]]
+    }
+    return (
+        {
             category: metrics(
                 sum(
                     i in reported and truth
@@ -109,7 +120,8 @@ def evaluate(archive: Path) -> dict:
             )
             for category in RULE_MAP
         },
-    }
+        result["version"],
+    )
 
 
 def main() -> None:

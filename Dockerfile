@@ -17,7 +17,7 @@ ADD --checksum=sha256:1f56a0e6028f966127a85eea278c33a04dc042bb4f86e5a5e3e45e696c
 RUN python source_snapshot.py upstream.tar.gz /snapshot
 FROM python:3.11.14-slim-bookworm
 WORKDIR /agent
-ARG SEMGREP_VERSION=1.120.0
+ARG SEMGREP_VERSION=1.182.0
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp/agent-home
 COPY requirements.txt ./
 # Semgrep's tracing dependency still imports pkg_resources.

@@ -274,10 +274,12 @@ def write_reports(
             "Source and HTTP target are independent inputs; their application identity is not verified. The default sample-app source and Juice Shop target are different applications."
         )
     if state.dependency_inventory:
+        inventory = state.dependency_inventory
         scope.append(
-            "Dependency inventory: "
-            + str(state.dependency_inventory["declarations"])
-            + " manifest declarations. Installed versions and advisory status are not assessed."
+            f"Dependency inventory: {inventory['declarations']} manifest declarations, "
+            f"{inventory.get('locked_direct', 0)} direct and "
+            f"{inventory.get('locked_transitive', 0)} transitive lock entries. "
+            "This inventory does not establish installed versions or advisory status."
         )
     if state.defensive_controls:
         scope.append("Synthetic defensive controls (separate from the application):")
