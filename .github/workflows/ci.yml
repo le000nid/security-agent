@@ -46,6 +46,11 @@ jobs:
           load: true
           tags: ai-security-agent:0.4.1
           cache-from: type=gha
+      - name: Isolated Arena contract smoke
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint python ai-security-agent:0.4.1 \
+            -m benchmark.arena_simulator --self-test
       - name: SAST regression acceptance
         timeout-minutes: 10
         run: |
