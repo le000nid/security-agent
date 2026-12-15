@@ -114,8 +114,9 @@ class RunRepository:
             child.get("run_id")
             for entry in result
             if entry.get("run_type") == "demo"
-            for child in entry.get("children", [])
-            if isinstance(child, dict)
+            and isinstance(entry.get("children"), list)
+            for child in entry["children"]
+            if isinstance(child, dict) and isinstance(child.get("run_id"), str)
         }
         return [entry for entry in result if entry["run_id"] not in children]
 

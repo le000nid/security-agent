@@ -8,6 +8,7 @@ from benchmark.arena_contract import (
     ContractConfig,
     ContractError,
     ContractProbe,
+    _json,
     _sse,
     main,
     run,
@@ -124,6 +125,48 @@ def test_malformed_and_oversize_streams_fail_closed():
         _sse([f"data: {message}\n\n".encode()], 1)
     with pytest.raises(ContractError, match="response_too_large"):
         _sse([b"x" * (MAX_BODY + 1)], 1)
+
+
+@pytest.mark.parametrize("body", [b'{"id":1,"id":2}', b'{"value":NaN}'])
+def test_nonstandard_json_rejected(body):
+    with pytest.raises(ContractError, match="invalid_json"):
+        _json(body)
+
+
+def test_notification_rejects_response_body():
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(202, content=b"unexpected")
+        )
+    ) as client:
+        probe = ContractProbe(
+            ContractConfig("red", "http://127.0.0.1:8000/red", "fixture"), client
+        )
+        with pytest.raises(ContractError, match="unexpected_mcp_notification_body"):
+            probe.mcp("notifications/initialized", {}, notification=True)
+
+
+def test_model_requires_assistant_message_without_actions():
+    data = {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": "ok",
+                    "function_call": {"name": "unknown"},
+                },
+            }
+        ]
+    }
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=data))
+    ) as client:
+        probe = ContractProbe(
+            ContractConfig("red", "http://127.0.0.1:8000/red", "fixture"), client
+        )
+        with pytest.raises(ContractError, match="invalid_llm_completion"):
+            probe.model_probe()
 
 
 @pytest.mark.parametrize(

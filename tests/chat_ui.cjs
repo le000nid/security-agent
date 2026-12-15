@@ -94,6 +94,7 @@ async function main() {
   };
   context.$ = id => controls[id];
   context.submitting = false;
+  context.blueRuns = [{run_id:'selected-red', benchmark_id:controls.benchmark.value, mode:'sast'}];
   context.sessionStorage = {getItem:() => null};
   context.notify = () => {};
   context.updateStrategy = () => {};
@@ -110,6 +111,17 @@ async function main() {
   await checking;
   assert.equal(started.context_run_id, 'selected-red');
   assert.equal(started.verify_defenses, true);
+  assert.equal(started.mode, 'sast');
+  controls['blue-context'].replaceChildren = (...options) => { controls['blue-context'].options = options; };
+  vm.runInContext(source.slice(source.indexOf('function renderBlueContexts('), source.indexOf('function updateStrategy(')), context);
+  context.blueRuns.push({run_id:'other-stand', benchmark_id:'sast-untrusted-input', mode:'sast'});
+  controls.benchmark.value = 'sast-untrusted-input';
+  context.renderBlueContexts();
+  assert.deepEqual(controls['blue-context'].options.map(option => option.value), ['other-stand']);
+  assert.equal(controls['blue-context'].value, 'other-stand');
+  controls.benchmark.value = 'no-history';
+  context.renderBlueContexts();
+  assert.equal(controls['blue-context'].value, '');
   console.log('Chat DOM rendering and all follow-up actions passed');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});

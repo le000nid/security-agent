@@ -83,6 +83,23 @@ def test_web_index_health_benchmarks(web):
     llm.factory.assert_not_called()
 
 
+@pytest.mark.parametrize("children", [None, 42, [{"run_id": ["invalid"]}]])
+def test_corrupt_demo_children_do_not_break_run_history(web, children):
+    client, app, _ = web
+    run_id = "20261215T000000Z-000000000001"
+    reports = app.state.repository.base / run_id / "reports"
+    reports.mkdir(parents=True)
+    (reports / "summary.json").write_text(
+        json.dumps(
+            {"run_id": run_id, "total": 0, "run_type": "demo", "children": children}
+        ),
+        encoding="utf-8",
+    )
+    response = client.get("/api/runs")
+    assert response.status_code == 200
+    assert [entry["run_id"] for entry in response.json()] == [run_id]
+
+
 def test_blue_source_exercises_run_offline(web):
     client, _, llm = web
     response = client.get("/api/blue/source-exercises")

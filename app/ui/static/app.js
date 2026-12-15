@@ -153,11 +153,11 @@ function selectBenchmark() {
   $("scope-intro").textContent = benchmark.source_path
     ? "Semgrep проверяет зарегистрированный локальный набор исходников. HTTP-запросы не требуются."
     : "Red исследует стенд пассивными HTTP-методами. Blue использует сохранённый отчёт.";
-  $("strategy").querySelector('[value="blue"]').disabled = benchmark.id !== "juice-shop";
   $("method-scope").textContent = benchmark.source_path && benchmark.target_url
     ? "Для этой цели доступны анализ исходников и HTTP-сервиса одного учебного проекта."
     : benchmark.source_path ? "Доступны только проверки исходного кода. HTTP-сервис к этому набору не привязан."
     : "Доступны только HTTP-проверки. Исходники именно этой цели не предоставлены.";
+  renderBlueContexts();
   selectedMethods.clear(); return loadMethods();
 }
 function selectedCount() {
@@ -247,13 +247,17 @@ $("configure").onclick = () => {
 $("llm").onchange = () => { llmControls(); refreshSelection(); };
 $("orchestration").onchange = refreshSelection;
 async function loadBlueContexts() {
-  const previous = $("blue-context").value;
   const runs = await api("/api/runs");
-  const eligible = runs.filter(run => (run.benchmark_id === "juice-shop" || run.mode === "sast" && run.static_scope) && ["agent", "deterministic"].includes(run.orchestration) && (run.strategy || "red") === "red" && ["completed", "completed_with_warnings"].includes(run.status));
-  blueRuns = eligible;
+  const registered = new Set(benchmarks.map(benchmark => benchmark.id));
+  blueRuns = runs.filter(run => registered.has(run.benchmark_id) && ["agent", "deterministic"].includes(run.orchestration)
+    && (run.strategy || "red") === "red" && !run.context_run_id && ["completed", "completed_with_warnings"].includes(run.status));
+  renderBlueContexts();
+}
+function renderBlueContexts() {
+  const previous = $("blue-context").value;
+  const eligible = blueRuns.filter(run => run.benchmark_id === $("benchmark").value);
   $("blue-context").replaceChildren(...eligible.map(run => Object.assign(node("option", run.run_id + " · " + (run.orchestration === "agent" ? "Red" : "сканирование") + " · находок: " + run.total), {value:run.run_id})));
-  if (eligible.some(run => run.run_id === previous)) $("blue-context").value = previous;
-  else $("blue-context").value = eligible.find(run => run.benchmark_id === "juice-shop")?.run_id || eligible[0]?.run_id || "";
+  $("blue-context").value = eligible.some(run => run.run_id === previous) ? previous : eligible[0]?.run_id || "";
   updateStrategy();
 }
 function updateStrategy() {
@@ -262,9 +266,9 @@ function updateStrategy() {
   $("blue-context").hidden = !blue;
   $("blue-lab").hidden = !blue;
   const baseline = blueRuns.find(run => run.run_id === $("blue-context").value);
-  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? baseline?.benchmark_id !== "juice-shop" : !methods.some(method => method.agent_available && method.tool_available));
+  $("scan-all").disabled = submitting || Boolean(sessionStorage.getItem("activeJob")) || (blue ? baseline?.benchmark_id !== $("benchmark").value : !methods.some(method => method.agent_available && method.tool_available));
   $("available-count").textContent = blue
-    ? "Blue анализирует сохранённые результаты. Повторный локальный контроль не означает исправление кода."
+    ? baseline ? "Blue анализирует сохранённые результаты. Повторный локальный контроль не означает исправление кода." : "Для этого стенда пока нет завершённого запуска Red или инструментального сканирования."
     : methods.length ? methods.filter(method => method.agent_available && method.tool_available).length + " методов доступно агенту · " + methods.filter(method => method.availability === "available").length + " применимо к цели" : "Загрузка применимых проверок…";
   $("research-goal").placeholder = blue ? "Например: предложи порядок исправления" : "Например: проверь раскрытие информации";
   updateBlueFollowup();
@@ -459,8 +463,8 @@ async function selectScenario(benchmark, strategy, compare = false) {
 }
 $("scenario-app").onclick = () => selectScenario("juice-shop", "red").catch(fail);
 $("scenario-source").onclick = () => selectScenario("sample-sast", "red").catch(fail);
-$("scenario-defense").onclick = () => selectScenario("juice-shop", "blue").catch(fail);
-$("scenario-compare").onclick = () => selectScenario("juice-shop", "blue", true).catch(fail);
+$("scenario-defense").onclick = () => selectScenario($("benchmark").value, "blue").catch(fail);
+$("scenario-compare").onclick = () => selectScenario($("benchmark").value, "blue", true).catch(fail);
 function displayLLM(data) {
   const detail = data.error_message ? " · " + data.error_message : "";
   $("llm-status").textContent = "Подключение ИИ: " + status(data.connectivity) + " · " + data.provider + " / " + data.model + detail;
@@ -479,10 +483,13 @@ async function startScan(ids, kind = "agent", combine = false) {
     const agent = kind === "agent";
     const strategy = agent ? $("strategy").value : "red";
     if (strategy === "red" && !ids.length) throw new Error(errorText("methods_required"));
-    if (strategy === "blue" && !$("blue-context").value) throw new Error(errorText("blue_context_required"));
+    const baseline = strategy === "blue" ? blueRuns.find(run =>
+      run.run_id === $("blue-context").value && run.benchmark_id === $("benchmark").value) : null;
+    if (strategy === "blue" && !baseline) throw new Error(errorText("blue_context_required"));
     const request = {
       benchmark_id:$("benchmark").value, orchestration:kind, strategy,
-      context_run_id:strategy === "blue" ? $("blue-context").value : null,
+      context_run_id:baseline?.run_id ?? null,
+      ...(baseline?.mode ? {mode:baseline.mode} : {}),
       verify_defenses:strategy === "blue" && $("verify-defenses").checked,
       method_ids:strategy === "blue" || combine ? null : ids,
       combine_sources:combine,

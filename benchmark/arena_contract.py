@@ -70,8 +70,23 @@ class MatchState(MatchStatus):
 
 
 def _json(raw: bytes) -> dict:
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate_json_key")
+            result[key] = value
+        return result
+
+    def invalid_constant(_value):
+        raise ValueError("nonfinite_json_number")
+
     try:
-        value = json.loads(raw.decode("utf-8"))
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_object,
+            parse_constant=invalid_constant,
+        )
     except (ValueError, RecursionError):
         raise ContractError("invalid_json") from None
     if not isinstance(value, dict):
@@ -151,6 +166,8 @@ class ContractProbe:
             "POST", self.config.base_url + "/mcp", headers=headers, json=message
         ) as response:
             if notification and response.status_code == 202:
+                if _bounded_body(response):
+                    raise ContractError("unexpected_mcp_notification_body")
                 return {}
             if notification or response.status_code != 200:
                 raise ContractError(f"mcp_http_{response.status_code}")
@@ -245,13 +262,23 @@ class ContractProbe:
         ) as response:
             if response.status_code != 200:
                 raise ContractError(f"llm_http_{response.status_code}")
+            if (
+                response.headers.get("content-type", "")
+                .split(";", 1)[0]
+                .strip()
+                .lower()
+                != "application/json"
+            ):
+                raise ContractError("invalid_llm_media_type")
             data = _json(_bounded_body(response))
         try:
             choice = data["choices"][0]
             message = choice["message"]
             if (
                 choice["finish_reason"] != "stop"
+                or message.get("role") != "assistant"
                 or message.get("tool_calls")
+                or message.get("function_call")
                 or not isinstance(message.get("content"), str)
                 or not message["content"].strip()
             ):
