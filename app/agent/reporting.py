@@ -9,6 +9,7 @@ from app.agent.models import AgentState, Status
 from app.juice_benchmark import evaluate_juice_shop
 from app.parser import save_findings
 from app.report import _inline, generate_markdown_report
+from app.research_sources import combined_evidence
 from app.resources import config_directory
 from app.runs import RunPaths
 from app.safe_logging import redact, redact_data
@@ -68,6 +69,11 @@ def write_reports(
 ) -> None:
     paths.reports.mkdir(parents=True, exist_ok=True)
     save_findings(state.findings, paths.reports / "findings.json")
+    if state.sbom:
+        (paths.reports / "sbom.json").write_text(
+            json.dumps(redact_data(state.sbom), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
     trace = [item.model_dump(mode="json") for item in state.trace]
     (paths.reports / "agent_trace.json").write_text(
         json.dumps(redact_data(trace), indent=2), encoding="utf-8"
@@ -79,6 +85,14 @@ def write_reports(
         "context_run_id": state.context_run_id,
         "findings_origin": "saved_context" if state.context_run_id else "current_run",
         "blue_plan": state.blue_plan,
+        "defensive_controls": state.defensive_controls,
+        "source_provenance": state.source_provenance,
+        "dependency_inventory": state.dependency_inventory,
+        "static_scope": state.static_scope,
+        "supporting_report": state.supporting_report,
+        "combined_evidence": combined_evidence(
+            state.findings, state.source_provenance, state.supporting_report
+        ),
         "benchmark_id": state.benchmark_id,
         "benchmark_name": state.benchmark_name,
         "nosqli_profiles": state.nosqli_profiles,
@@ -91,8 +105,14 @@ def write_reports(
         "verification_results": state.verification_results,
         "method_results": state.method_results,
         "methods_completed": sum(
-            item["status"] == "completed" for item in state.method_results
+            item["status"] in {"completed", "completed_with_warnings"}
+            for item in state.method_results
         ),
+        "method_catalog_counts": state.method_catalog_counts,
+        "observation_counts": {
+            "static_matches": sum(f.source == "SAST" for f in state.findings),
+            "http_indicators": sum(f.source == "DAST" for f in state.findings),
+        },
         "mode": state.mode,
         "same_application": state.same_application,
         "orchestration": state.orchestration,
@@ -234,13 +254,45 @@ def write_reports(
             f"unmapped indicators={benchmark['potential_indicators']}. "
             "Scanner detections do not imply Score Board completion or exploitability."
         )
-    if state.same_application:
+    if state.source_provenance:
+        source = state.source_provenance
+        scope.append(
+            "Source snapshot: "
+            + _inline(source["origin"])
+            + " / "
+            + _inline(source.get("scope", "local"))
+            + "; "
+            f"version={source.get('version') or 'unknown'}; runtime={source.get('runtime_version') or 'unknown'}; "
+            f"version verified={source['version_verified']}; complete application=False."
+        )
+    elif state.same_application:
         scope.append(
             "SAST and DAST correspond to the same application project in the trusted benchmark registry."
         )
     elif state.source_path and state.target_url:
         scope.append(
             "Source and HTTP target are independent inputs; their application identity is not verified. The default sample-app source and Juice Shop target are different applications."
+        )
+    if state.dependency_inventory:
+        inventory = state.dependency_inventory
+        scope.append(
+            f"Dependency inventory: {inventory['declarations']} manifest declarations, "
+            f"{inventory.get('locked_direct', 0)} direct and "
+            f"{inventory.get('locked_transitive', 0)} transitive lock entries. "
+            "This inventory does not establish installed versions or advisory status."
+        )
+    if state.defensive_controls:
+        scope.append("Synthetic defensive controls (separate from the application):")
+        for example in state.defensive_controls:
+            for control in example["controls"]:
+                scope.append(
+                    f"- {_inline(example['model'])} / {_inline(control['id'])}: "
+                    f"before={control['before_passed']}; after={control['after_passed']}"
+                )
+    if state.supporting_report:
+        scope.append(
+            f"Historical HTTP report: {state.supporting_report['run_id']}. "
+            "Historical findings are context only and do not enter current benchmark counts."
         )
     if state.last_error:
         scope.append(

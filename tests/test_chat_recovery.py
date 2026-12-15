@@ -71,6 +71,45 @@ def test_retry_with_larger_budget_preserves_first_part(rig, monkeypatch):
     assert requests[0]["messages"][1] == requests[1]["messages"][1]
 
 
+@pytest.mark.parametrize("first", ["", "<think>PRIVATE</think>"])
+def test_missing_visible_text_retries_without_classifier_or_reasoning(rig, first):
+    llm, http, summary, findings = analyst(rig)
+    http.request.side_effect = [chat(first), chat(COMPLETE)]
+    result = analyze(llm, summary, findings, "Что подтверждено?", "ANALYZE_RUN")
+    assert result["answer"] == COMPLETE and result["attempts"] == 2
+    assert llm.connectivity == "available"
+    assert (
+        "PRIVATE" not in http.request.call_args.kwargs["json"]["messages"][1]["content"]
+    )
+
+
+@pytest.mark.parametrize("kind,calls", [("empty_content", 2), ("response_refused", 1)])
+def test_saved_context_remains_readable_when_no_answer(web, service, kind, calls):
+    client, app, llm = web
+    run = service.run(RunRequest(orchestration="scan", benchmark_id="demo-full"))
+    fake = Mock()
+    fake.complete_text.side_effect = LLMError("chat_analysis", kind)
+    llm.client, llm.connectivity = fake, "available"
+    app.state.jobs.start = Mock(side_effect=AssertionError("Must not scan"))
+    result = client.post(
+        "/api/chat",
+        json={
+            "run_id": run.run_id,
+            "message": "Describe the evidence in this saved report",
+        },
+    )
+    assert result.status_code == 200
+    data = result.json()
+    assert data["run_id"] == run.run_id and data["offline"]
+    assert data["finding"] and "analysis" not in data
+    assert data["error_code"] == (
+        "chat_response_empty" if calls == 2 else "chat_response_refused"
+    )
+    assert fake.complete_text.call_count == calls and llm.connectivity == "available"
+    fake.complete_json.assert_not_called()
+    app.state.jobs.start.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "second",
     [

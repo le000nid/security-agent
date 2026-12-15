@@ -16,7 +16,14 @@ from app.safe_logging import redact, redact_data
 RUN_ID_PATTERN = r"^\d{8}T\d{6}Z-[a-f0-9]{12}$"
 RunId = Annotated[str, Field(pattern=RUN_ID_PATTERN)]
 REPORT_FILES = frozenset(
-    {"report.md", "findings.json", "summary.json", "ai_brief.json", "agent_trace.json"}
+    {
+        "report.md",
+        "findings.json",
+        "summary.json",
+        "ai_brief.json",
+        "agent_trace.json",
+        "sbom.json",
+    }
 )
 MAX_REPORT_BYTES = 16_000_000
 
@@ -107,8 +114,9 @@ class RunRepository:
             child.get("run_id")
             for entry in result
             if entry.get("run_type") == "demo"
-            for child in entry.get("children", [])
-            if isinstance(child, dict)
+            and isinstance(entry.get("children"), list)
+            for child in entry["children"]
+            if isinstance(child, dict) and isinstance(child.get("run_id"), str)
         }
         return [entry for entry in result if entry["run_id"] not in children]
 
@@ -157,5 +165,11 @@ class RunRepository:
                 data[key] = self.json(run_id, filename)
             except ValueError:
                 data[key] = None
-        data["artifacts"] = sorted(REPORT_FILES)
+        data["artifacts"] = sorted(REPORT_FILES - {"sbom.json"})
+        try:
+            self.path(run_id, "sbom.json")
+        except ValueError:
+            pass
+        else:
+            data["artifacts"].append("sbom.json")
         return data

@@ -13,32 +13,62 @@ rules:
   languages:
   - python
   severity: WARNING
-  message: A subprocess call enables shell parsing and requires manual review.
-  patterns:
-  - pattern: subprocess.$FUNC(..., shell=True, ...)
-  - metavariable-regex:
-      metavariable: $FUNC
-      regex: ^(run|call|check_call|check_output|Popen)$
+  message: Input reaches a command interpreted by a shell. Review its provenance.
+  mode: taint
+  pattern-sources: &python_external_input
+  - pattern-either:
+    - pattern: input(...)
+    - pattern: sys.argv[...]
+    - pattern: sys.stdin.read(...)
+    - pattern: sys.stdin.readline(...)
+    - pattern: sys.stdin.buffer.read(...)
+    - pattern: $REQ.args[...]
+    - pattern: $REQ.args.get(...)
+    - pattern: $REQ.form[...]
+    - pattern: $REQ.form.get(...)
+    - pattern: $REQ.values[...]
+    - pattern: $REQ.values.get(...)
+    - pattern: $REQ.cookies[...]
+    - pattern: $REQ.cookies.get(...)
+    - pattern: $REQ.headers[...]
+    - pattern: $REQ.headers.get(...)
+    - pattern: $REQ.GET[...]
+    - pattern: $REQ.GET.get(...)
+    - pattern: $REQ.POST[...]
+    - pattern: $REQ.POST.get(...)
+    - pattern: $REQ.get_json(...)
+    - pattern: $REQ.get_data(...)
+    - pattern: flask.request.data
+    - pattern: flask.request.json
+    exact: true
+  pattern-sinks:
+  - patterns:
+    - pattern-either:
+      - pattern: subprocess.$FUNC($COMMAND, ..., shell=True, ...)
+      - pattern: subprocess.$FUNC(..., args=$COMMAND, ..., shell=True, ...)
+    - metavariable-regex:
+        metavariable: $FUNC
+        regex: ^(run|call|check_call|check_output|Popen)$
+    - focus-metavariable: $COMMAND
+  - patterns:
+    - pattern-either:
+      - pattern: os.system($COMMAND)
+      - pattern: os.popen($COMMAND, ...)
+      - pattern: subprocess.getoutput($COMMAND)
+      - pattern: subprocess.getstatusoutput($COMMAND)
+    - focus-metavariable: $COMMAND
   metadata:
     category: command-execution
-    confidence: HIGH
+    cwe: CWE-78
+    confidence: MEDIUM
     recommendation: Pass an argument list without shell=True whenever possible.
 - id: python-subprocess-untrusted-arguments
   languages:
   - python
   severity: WARNING
-  message: HTTP request data reaches subprocess arguments. Review validation and option handling.
+  message: External input reaches subprocess arguments. Review executable selection, validation and option handling.
   mode: taint
-  pattern-sources:
-  - pattern-either:
-    - pattern: $REQ.args[...]
-    - pattern: $REQ.args.get(...)
-    - pattern: $REQ.form[...]
-    - pattern: $REQ.form.get(...)
-    - pattern: $REQ.GET[...]
-    - pattern: $REQ.GET.get(...)
-    - pattern: $REQ.POST[...]
-    - pattern: $REQ.POST.get(...)
+  pattern-sources: *python_external_input
   pattern-sinks:
   - patterns:
     - pattern-either:
@@ -54,6 +84,7 @@ rules:
     exact: true
   metadata:
     category: command-execution
+    cwe: CWE-78
     confidence: MEDIUM
     recommendation: Keep a fixed executable and options. Validate dynamic operands
       against an allowlist or parse them as the specific type the executable expects.
@@ -63,13 +94,27 @@ rules:
   languages:
   - python
   severity: ERROR
-  message: Pickle deserialization can execute code when input is untrusted.
-  pattern-either:
-  - pattern: pickle.load(...)
-  - pattern: pickle.loads(...)
+  message: A runtime value reaches an executable deserializer. Verify that the input cannot be supplied or modified by an untrusted party.
+  patterns:
+  - pattern-either:
+      - pattern: pickle.load($DATA, ...)
+      - pattern: pickle.loads($DATA, ...)
+      - pattern: pickle.load(..., file=$DATA, ...)
+      - pattern: pickle.loads(..., data=$DATA, ...)
+      - pattern: _pickle.load($DATA, ...)
+      - pattern: _pickle.loads($DATA, ...)
+      - pattern: dill.load($DATA, ...)
+      - pattern: dill.loads($DATA, ...)
+      - pattern: joblib.load($DATA, ...)
+      - pattern: pandas.read_pickle($DATA, ...)
+      - pattern: pickle.Unpickler($DATA, ...).load()
+  - metavariable-regex:
+      metavariable: $DATA
+      regex: "(?is)^(?!(?:br|rb|b|r|u)?['\"]).+"
   metadata:
     category: deserialization
-    confidence: HIGH
+    cwe: CWE-502
+    confidence: LOW
     recommendation: Use a non-executable serialization format for untrusted data.
 - id: python-obvious-hardcoded-secret
   languages:
@@ -188,8 +233,10 @@ rules:
   - javascript
   - typescript
   severity: WARNING
-  message: Runtime evaluation of a string requires manual review.
-  pattern: eval(...)
+  message: Runtime evaluation of a nonliteral expression requires manual review.
+  patterns:
+  - pattern: eval($EXPR)
+  - pattern-not: eval("...")
   metadata:
     category: code-injection
     confidence: HIGH
@@ -244,6 +291,7 @@ rules:
   mode: taint
   options:
     taint_assume_safe_indexes: true
+    taint_assume_safe_functions: true
   pattern-sources:
   - patterns:
     - pattern: '"$URL"'
@@ -251,12 +299,20 @@ rules:
         metavariable: $URL
         regex: (?i)^https?://
     exact: true
+  - patterns:
+    - pattern: sprintf("$URL", ...)
+    - metavariable-regex:
+        metavariable: $URL
+        regex: (?i)^https?://
+    exact: true
   pattern-sinks:
-  - pattern-either:
-    - pattern: include($PATH);
-    - pattern: include_once($PATH);
-    - pattern: require($PATH);
-    - pattern: require_once($PATH);
+  - patterns:
+    - pattern-either:
+      - pattern: include($PATH);
+      - pattern: include_once($PATH);
+      - pattern: require($PATH);
+      - pattern: require_once($PATH);
+    - focus-metavariable: $PATH
   pattern-sanitizers:
   - pattern: basename(...)
     exact: true
@@ -305,26 +361,23 @@ rules:
   languages:
   - python
   severity: WARNING
-  message: HTTP request data reaches SQL query text in execute/executemany.
+  message: External input reaches SQL statement text. Bind values separately and allowlist dynamic identifiers.
   mode: taint
-  pattern-sources:
-  - pattern-either:
-    - pattern: $REQ.args[...]
-    - pattern: $REQ.args.get(...)
-    - pattern: $REQ.form[...]
-    - pattern: $REQ.form.get(...)
-    - pattern: $REQ.GET[...]
-    - pattern: $REQ.GET.get(...)
-    - pattern: $REQ.POST[...]
-    - pattern: $REQ.POST.get(...)
+  pattern-sources: *python_external_input
   pattern-sinks:
   - patterns:
     - pattern-either:
       - pattern: $CURSOR.execute($SQL, ...)
       - pattern: $CURSOR.executemany($SQL, ...)
+      - pattern: $CURSOR.executescript($SQL)
+      - pattern: $CURSOR.exec_driver_sql($SQL, ...)
+      - pattern: $CURSOR.execute(sqlalchemy.text($SQL), ...)
+      - pattern: $CURSOR.execute(..., operation=$SQL, ...)
+      - pattern: $CURSOR.execute(..., sql=$SQL, ...)
     - focus-metavariable: $SQL
   metadata:
     category: sql-injection
+    cwe: CWE-89
     confidence: MEDIUM
     recommendation: Use DB-API placeholders with separate parameters for untrusted
       values.
@@ -498,8 +551,8 @@ rules:
   - javascript
   - typescript
   severity: WARNING
-  message: Untrusted input reaches a MongoDB filter field without scalar conversion;
-    review whether operator objects are accepted.
+  message: Request data reaches a value in a query-shaped object. Review the receiver,
+    input validation, and whether the query API accepts structured values at this boundary.
   mode: taint
   pattern-sources:
   - pattern-either:
@@ -556,7 +609,7 @@ rules:
     - focus-metavariable: $VALUE
   metadata:
     category: nosql-injection
-    confidence: MEDIUM
+    confidence: LOW
     cwe: 'CWE-943: Improper Neutralization of Special Elements in Data Query Logic'
     recommendation: Enforce scalar types and construct fresh filters. TypeScript type
       assertions do not validate runtime input.

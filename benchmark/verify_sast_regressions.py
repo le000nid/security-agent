@@ -115,6 +115,28 @@ def check_variants(targets: Path, output: Path, name, count, verifier):
     }
 
 
+def check_sample(targets: Path, output: Path) -> dict:
+    source = targets / "sample-app"
+    findings, payload = scan(source, output / "sample-sast.json")
+    expected_names = {"app.py", "app.js", "benign.py", "benign.js"}
+    scanned = {
+        fixture_name(path, source, expected_names)
+        for path in payload["paths"]["scanned"]
+    }
+    if scanned != expected_names or any(
+        Path(finding.location.rsplit(":", 1)[0]).name.startswith("benign.")
+        for finding in findings
+    ):
+        raise ValueError("sample_sast_negative_controls_failed")
+    expected = json.loads(
+        (config_directory() / "expected/sample-sast.json").read_text(encoding="utf-8")
+    )
+    results = evaluate([item.model_dump(mode="json") for item in findings], expected)
+    if results["missed_findings"] or results["unexpected_findings"]:
+        raise ValueError("sample_sast_positive_controls_failed")
+    return {"positive_matches": len(findings), "negative_files": 2}
+
+
 def _replace_report(temporary: Path, destination: Path) -> None:
     for attempt in range(4):
         try:
@@ -148,7 +170,12 @@ def save_report(output: Path, report):
 
 def run_all(targets: Path, output: Path):
     output.mkdir(parents=True, exist_ok=True)
-    names = ["sast-contours", *(name for name, _, _ in SUITES), "scanner-contract"]
+    names = [
+        "sample-sast",
+        "sast-contours",
+        *(name for name, _, _ in SUITES),
+        "scanner-contract",
+    ]
     checks = {name: {"status": "pending"} for name in names}
     report = {"status": "running", "checks": checks}
     save_report(output, report)
@@ -162,6 +189,7 @@ def run_all(targets: Path, output: Path):
             checks[name] = {"status": "failed", "error": str(exc)}
         save_report(output, report)
 
+    record("sample-sast", lambda: check_sample(targets, output))
     record("sast-contours", lambda: check_baseline(targets, output))
     for name, count, verifier in SUITES:
         record(name, lambda: check_variants(targets, output, name, count, verifier))

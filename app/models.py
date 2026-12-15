@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Severity = Literal["info", "low", "medium", "high", "critical", "unknown"]
 NormalizedCategory = Literal[
@@ -30,6 +30,17 @@ SEVERITY_ORDER: tuple[Severity, ...] = (
 SEVERITY_RANK = {severity: rank for rank, severity in enumerate(SEVERITY_ORDER)}
 
 
+class FindingAssessment(BaseModel):
+    """Model interpretation; never replaces scanner classification or evidence."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    description: str = Field(min_length=1, max_length=800)
+    normalized_category: NormalizedCategory | None = None
+    severity: Severity
+    recommendation: str = Field(min_length=1, max_length=800)
+    reasoning_short: str = Field(min_length=1, max_length=400)
+
+
 class Finding(BaseModel):
     """Scanner-independent finding; raw records live only in scanner logs."""
 
@@ -48,6 +59,12 @@ class Finding(BaseModel):
     description: str = ""
     recommendation: str = "Review and verify this scanner finding."
     raw_output_ref: str
+    method_id: str | None = None
+    scanner_rule: str | None = None
+    scanner_cwes: tuple[str, ...] = ()
+    observed_at: str | None = None
+    duplicate_refs: tuple[str, ...] = ()
+    model_assessment: FindingAssessment | None = None
 
 
 def finding_sort_key(finding: Finding) -> tuple[int, str, str, str, str, str]:

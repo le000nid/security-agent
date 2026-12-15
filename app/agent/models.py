@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.agent.research_plan import DEFAULT_GOAL, ResearchPlan
 from app.brief import AIBrief, BriefAttempt
+from app.check_execution import MethodExecution
 from app.config import ReportLanguage, ReportTone
 from app.enrichment import EnrichmentStats
 from app.llm import LLMUsage
@@ -94,7 +95,7 @@ class ToolResult(BaseModel):
     rationales: dict[str, str] = Field(default_factory=dict)
     enrichment: EnrichmentStats | None = None
     ai_brief: AIBrief | None = None
-    method_results: list[dict] = Field(default_factory=list)
+    method_results: list[MethodExecution] = Field(default_factory=list)
 
 
 class AgentState(BaseModel):
@@ -104,12 +105,20 @@ class AgentState(BaseModel):
     context_run_id: str | None = None
     context_benchmark: dict | None = None
     blue_plan: dict | None = None
+    verify_defenses: bool = False
+    defensive_controls: list[dict] = Field(default_factory=list)
+    source_provenance: dict | None = None
+    static_scope: dict | None = None
+    dependency_inventory: dict | None = None
+    sbom: dict | None = None
+    supporting_report: dict | None = None
     mode: Literal["sast", "dast", "full"] | None = None
     benchmark_id: str | None = None
     benchmark_name: str | None = None
     nosqli_profiles: list[str] = Field(default_factory=list)
     selected_methods: list[str] = Field(default_factory=list)
-    method_results: list[dict] = Field(default_factory=list)
+    method_results: list[MethodExecution] = Field(default_factory=list)
+    method_catalog_counts: dict[str, int] = Field(default_factory=dict)
     benchmark_expected: str | None = None
     benchmark_snapshot: dict | None = None
     same_application: bool = False

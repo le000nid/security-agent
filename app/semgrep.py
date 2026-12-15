@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -36,6 +37,7 @@ def run_semgrep(
     extra_rules: Path | None = None,
     rule_ids: tuple[str, ...] | None = None,
     timeout: int = 900,
+    allow_partial: bool = False,
 ) -> None:
     source = validate_source_path(str(source))
     executable = shutil.which("semgrep")
@@ -86,7 +88,7 @@ def run_semgrep(
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError("Semgrep execution failed") from exc
-    if result.returncode != 0:
+    if result.returncode != 0 and not (allow_partial and result.returncode == 3):
         raise ValueError(f"Semgrep failed (exit {result.returncode}); inspect logs/")
 
 
@@ -99,10 +101,31 @@ def _unique_json_object(pairs):
     return result
 
 
-def _scanned_paths(payload: dict) -> set[str]:
+def incomplete_paths(payload: dict) -> set[str]:
+    """Only allow explicitly located parse gaps, never rule or transport failures."""
+    excluded = set()
+    for error in payload["errors"]:
+        if not isinstance(error, dict):
+            raise ValueError("Invalid Semgrep scan error")
+        kind = error.get("type")
+        path = error.get("path")
+        if (
+            error.get("code") != 3
+            or not isinstance(kind, list)
+            or not kind
+            or kind[0] != "PartialParsing"
+            or not isinstance(path, str)
+            or not path
+        ):
+            raise ValueError("Semgrep reported an unsupported scan error")
+        excluded.add(path)
+    return excluded
+
+
+def _scanned_paths(payload: dict, *, allow_partial: bool) -> set[str]:
     if not isinstance(payload.get("errors"), list):
         raise ValueError("Invalid Semgrep JSON: expected errors array")
-    if payload["errors"]:
+    if payload["errors"] and not allow_partial:
         raise ValueError("Semgrep reported scan errors; inspect logs/raw_semgrep.json")
     paths = payload.get("paths")
     if not isinstance(paths, dict) or not isinstance(paths.get("scanned"), list):
@@ -139,7 +162,7 @@ def _finding_identity(record, scanned: set[str]) -> tuple[str, str, int, int]:
     return rule.rsplit(".", 1)[-1], source, line, column
 
 
-def parse_semgrep_json(path: Path) -> list[Finding]:
+def parse_semgrep_json(path: Path, *, allow_partial: bool = False) -> list[Finding]:
     try:
         payload = json.loads(
             path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_json_object
@@ -148,11 +171,16 @@ def parse_semgrep_json(path: Path) -> list[Finding]:
         raise ValueError("Invalid Semgrep JSON") from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("Invalid Semgrep JSON: expected results array")
-    scanned = _scanned_paths(payload)
-    findings = []
+    scanned = _scanned_paths(payload, allow_partial=allow_partial)
+    excluded = incomplete_paths(payload) if allow_partial else set()
+    if not excluded.issubset(scanned) or not scanned - excluded:
+        raise ValueError("Invalid or entirely incomplete Semgrep scan")
+    findings: dict[str, Finding] = {}
     for index, record in enumerate(payload["results"]):
         try:
             rule_id, source, line, column = _finding_identity(record, scanned)
+            if source in excluded:
+                continue
             extra = record["extra"]
             metadata = extra.get("metadata")
             if metadata is None:
@@ -164,24 +192,45 @@ def parse_semgrep_json(path: Path) -> list[Finding]:
             )
             location = f"{source}:{line}"
             identity = f"{rule_id}:{location}:{column}"
-            findings.append(
-                Finding(
-                    id="semgrep:" + hashlib.sha256(identity.encode()).hexdigest()[:20],
-                    title=rule_id,
-                    source="SAST",
-                    tool="semgrep",
-                    severity=severity,
-                    confidence=metadata.get("confidence", "unknown").lower(),
-                    category=metadata.get("category", "uncategorized"),
-                    location=location,
-                    evidence=_evidence(extra),
-                    description=extra["message"],
-                    recommendation=metadata.get(
-                        "recommendation", "Review the indicated code and rule guidance."
-                    ),
-                    raw_output_ref=f"{path.as_posix()}#/results/{index}",
-                )
+            finding = Finding(
+                id="semgrep:" + hashlib.sha256(identity.encode()).hexdigest()[:20],
+                title=rule_id,
+                source="SAST",
+                tool="semgrep",
+                method_id="sast:" + rule_id.rsplit(".", 1)[-1],
+                scanner_rule=rule_id,
+                scanner_cwes=tuple(
+                    sorted(
+                        set(
+                            re.findall(
+                                r"\bCWE-[1-9][0-9]{0,5}\b", str(metadata.get("cwe", ""))
+                            )
+                        )
+                    )
+                ),
+                severity=severity,
+                confidence=metadata.get("confidence", "unknown").lower(),
+                category=metadata.get("category", "uncategorized"),
+                location=location,
+                evidence=_evidence(extra),
+                description=extra["message"],
+                recommendation=metadata.get(
+                    "recommendation", "Review the indicated code and rule guidance."
+                ),
+                raw_output_ref=f"{path.as_posix()}#/results/{index}",
             )
+            previous = findings.get(finding.id)
+            if previous is not None:
+                # Preserve raw record provenance when the same rule and span is repeated.
+                finding = previous.model_copy(
+                    update={
+                        "duplicate_refs": (
+                            *previous.duplicate_refs,
+                            finding.raw_output_ref,
+                        )
+                    }
+                )
+            findings[finding.id] = finding
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             raise ValueError(f"Malformed Semgrep result {index}") from exc
-    return findings
+    return list(findings.values())

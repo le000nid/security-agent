@@ -75,6 +75,12 @@ def generate_markdown_report(
             category_lines.append(
                 f"- Normalized category: {_inline(finding.normalized_category)}"
             )
+        if finding.method_id:
+            category_lines.append(f"- Method: {_inline(finding.method_id)}")
+        if finding.observed_at:
+            category_lines.append(
+                f"- Observed at (UTC): {_inline(finding.observed_at)}"
+            )
         lines.extend(
             [
                 "",
@@ -93,6 +99,21 @@ def generate_markdown_report(
         )
         if finding.evidence:
             lines.extend(["", "Evidence: " + _inline(finding.evidence)])
+        if finding.duplicate_refs:
+            lines.extend(
+                "- Related raw reference: " + _inline(ref)
+                for ref in finding.duplicate_refs
+            )
+        if assessment := finding.model_assessment:
+            lines.extend(
+                [
+                    "",
+                    "AI interpretation (requires review): "
+                    + _inline(assessment.description),
+                    "AI assessment: " + _inline(assessment.severity),
+                    "AI recommendation: " + _inline(assessment.recommendation),
+                ]
+            )
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

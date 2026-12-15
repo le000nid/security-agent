@@ -92,7 +92,7 @@ ANALYST_PROMPT = (
 )
 
 COMPLETENESS_RETRY = (
-    " The previous answer reached the provider output limit. Start again and produce one "
+    " The previous answer was incomplete or contained no visible text. Start again and produce one "
     "complete, coherent answer with moderately fewer examples and less repetition. Preserve "
     "the conclusion, evidence/uncertainty distinction and actionable remediation. Do not turn "
     "the answer into terse fragments or continue a broken sentence."
@@ -194,6 +194,21 @@ def analysis_input(
             "coverage": {"supplied": len(subset), "total": len(findings)},
             "references": finding_references(subset),
             "static_reviews": static_reviews(subset),
+            **(
+                {"dependency_inventory": summary["dependency_inventory"]}
+                if summary.get("dependency_inventory")
+                else {}
+            ),
+            **(
+                {"synthetic_control_results": summary["defensive_controls"]}
+                if summary.get("defensive_controls")
+                else {}
+            ),
+            **(
+                {"combined_evidence": summary["combined_evidence"]}
+                if summary.get("combined_evidence")
+                else {}
+            ),
             "question_references": [
                 {
                     "id": ref.id,
@@ -260,19 +275,10 @@ def analyze(
                 max_tokens=budget,
             )
             result = response_from_text(content, payload)
-            metadata = getattr(getattr(llm, "client", None), "last_response_meta", {})
-            truncated = bool(
-                isinstance(metadata, dict)
-                and metadata.get("chat_analysis", {}).get("truncated")
-            )
-            if not truncated:
-                result.update(truncated=False, attempts=attempt + 1)
-                if partials:
-                    result["previous_partial"] = partials[0]
-                return result
-            partials.append(result)
-            if attempt == 0:
-                continue
+            result.update(truncated=False, attempts=attempt + 1)
+            if partials:
+                result["previous_partial"] = partials[0]
+            return result
         except ChatResponseTruncated as exc:
             # Backward-compatible with older/mocked client implementations.
             partial = recover_partial(exc.partial_content, payload)
@@ -280,7 +286,9 @@ def analyze(
                 partials.append(partial)
             if attempt == 0:
                 continue
-        except ValueError:
+        except ValueError as exc:
+            if str(exc) == "chat_response_empty" and attempt == 0:
+                continue
             if not partials:
                 raise
         break
@@ -335,7 +343,7 @@ def _visible_content(content: str) -> str:
 def response_from_text(content: str, payload: dict) -> dict:
     text = _visible_content(content)
     if not text:
-        raise ValueError("chat_text_empty")
+        raise ValueError("chat_response_empty")
     selected_id = payload.get("selected_finding_id")
     response = ChatAnalysisResponse(
         answer=text,

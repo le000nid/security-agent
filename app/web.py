@@ -2,6 +2,7 @@
 
 import secrets
 from pathlib import Path
+from shutil import which
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -20,7 +21,11 @@ from app.demo import DemoService
 from app.jobs import JobManager
 from app.methods import MethodId
 from app.repository import RunId, RunRepository
+from app.run_comparison import compare_runs
+from app.safe_logging import redact_data
 from app.service import RunRequest, RunService
+from benchmark.measurements import load_measurements
+from benchmark.red_blue_workshop import source_regressions
 
 
 class ScanRequest(BaseModel):
@@ -30,6 +35,8 @@ class ScanRequest(BaseModel):
     orchestration: Literal["scan", "agent"] = "agent"
     strategy: Literal["red", "blue"] = "red"
     context_run_id: RunId | None = None
+    verify_defenses: bool = False
+    combine_sources: bool = False
     llm_enabled: bool = True
     include_evidence_in_llm: bool = False
     report_tone: Literal["professional", "concise", "funny"] = "professional"
@@ -68,6 +75,7 @@ ERRORS = {
     "agent_requires_llm",
     "blue_context_required",
     "blue_context_mismatch",
+    "defensive_controls_require_blue",
     "blue_methods_not_allowed",
     "red_context_not_allowed",
     "run_not_found",
@@ -92,6 +100,9 @@ ERRORS = {
     "chat_context_mismatch",
     "chat_internal_error",
     "proposal_expired",
+    "comparison_incomplete",
+    "comparison_mismatch",
+    "comparison_order",
 }
 
 
@@ -203,9 +214,56 @@ def create_app(
     @app.get("/api/methods")
     def methods(benchmark_id: BenchmarkId | None = None, mode: Mode | None = None):
         benchmark = service.benchmarks.get(benchmark_id) if benchmark_id else None
+        tool_available = {
+            "semgrep": which("semgrep") is not None,
+            "nuclei": which("nuclei") is not None,
+            "nosqli": True,
+        }
         return [
-            method.ui_metadata(benchmark, mode) for method in service.methods.list()
+            {
+                **method.ui_metadata(benchmark, mode),
+                "tool_available": tool_available[method.tool],
+            }
+            for method in service.methods.list()
         ]
+
+    @app.get("/api/benchmark-results")
+    def benchmark_results():
+        return redact_data(
+            {
+                "measurements": load_measurements(),
+                "runs": [
+                    {
+                        key: run.get(key)
+                        for key in (
+                            "run_id",
+                            "benchmark_id",
+                            "benchmark_name",
+                            "static_scope",
+                            "dependency_inventory",
+                            "defensive_controls",
+                            "observation_counts",
+                            "method_results",
+                            "llm_usage",
+                            "llm_components",
+                        )
+                    }
+                    | {
+                        "official_tasks": {
+                            key: (run.get("juice_shop_benchmark") or {}).get(key)
+                            for key in (
+                                "runtime_version",
+                                "total_available",
+                                "supported",
+                                "checked",
+                                "detected",
+                            )
+                        }
+                    }
+                    for run in repository.list()[:40]
+                ],
+            }
+        )
 
     @app.get("/api/demo/plan")
     def demo_plan():
@@ -232,6 +290,14 @@ def create_app(
     @app.get("/api/runs")
     def runs():
         return repository.list()
+
+    @app.get("/api/blue/source-exercises")
+    def blue_source_exercises():
+        return {"scope": "synthetic_offline", "examples": source_regressions()}
+
+    @app.get("/api/blue/compare")
+    def blue_compare(before: RunId, after: RunId):
+        return compare_runs(repository, before, after)
 
     @app.get("/api/runs/{run_id}")
     def detail(run_id: str):

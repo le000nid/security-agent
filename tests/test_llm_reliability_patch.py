@@ -162,8 +162,10 @@ def test_parser_failure_reaches_analyst_not_error_placeholder(web, service, erro
     llm.client.complete_json.side_effect = LLMError("chat", error)
     llm.client.complete_text.side_effect = ChatResponseTruncated(PARTIAL)
     app.state.jobs.start = Mock(side_effect=AssertionError("Must not scan"))
-    response = client.post("/api/chat", json={"run_id": run.run_id, "message": WIDE})
+    # With no selected run, the legacy classifier can still route to the latest report.
+    response = client.post("/api/chat", json={"message": WIDE})
     assert response.status_code == 200
+    assert response.json()["run_id"] == run.run_id
     result = response.json()["analysis"]
     assert result["truncated"] and result["answer"] == PARTIAL
     assert set(result["follow_up_actions"]) == {
@@ -191,8 +193,9 @@ def test_full_http_envelope_parser_truncation_then_answer(web, service, rig):
         chat('{"intent":"ANALY', "length"),
         chat(COMPLETE),
     ]
-    response = client.post("/api/chat", json={"run_id": run.run_id, "message": WIDE})
+    response = client.post("/api/chat", json={"message": WIDE})
     assert response.status_code == 200 and not response.json()["analysis"]["truncated"]
+    assert response.json()["run_id"] == run.run_id
     assert real.chat_usage.requests == real.chat_analysis_usage.requests == 1
     assert not app.state.jobs._jobs
 

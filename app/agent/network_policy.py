@@ -18,7 +18,7 @@ PASSIVE_HTTP_METHODS = frozenset(
 def execution_policy(method_id: str) -> str:
     if method_id.startswith("sast:") or method_id in PASSIVE_HTTP_METHODS:
         return "passive"
-    return "approval_required"
+    return "policy_blocked"
 
 
 def validate_passive_templates(template_ids: tuple[str, ...]) -> None:

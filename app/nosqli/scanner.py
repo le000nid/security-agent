@@ -214,6 +214,7 @@ def scan_profiles(
                         title="NoSQL operator changes query result scope",
                         source="DAST",
                         tool="nosqli-http",
+                        method_id=f"nosqli:{profile.id}",
                         category="nosqli",
                         normalized_category="injection",
                         severity="medium",

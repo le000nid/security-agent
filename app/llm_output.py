@@ -96,9 +96,7 @@ def validate_output(content: str, model: type[Model], role: str) -> Model:
         ):
             kind = "unknown_action"
         elif role == "enrichment":
-            if any("normalized_category" in e["loc"] for e in errors):
-                kind = "invalid_category"
-            elif any(
+            if any(
                 e["type"] == "extra_forbidden"
                 and e["loc"][-1]
                 in {
@@ -115,8 +113,10 @@ def validate_output(content: str, model: type[Model], role: str) -> Model:
                 for e in errors
             ):
                 kind = "identity_mismatch"
+            elif errors and all("normalized_category" in e["loc"] for e in errors):
+                kind = "invalid_category"
         error = LLMError(role, kind)
-        if role == "brief":
+        if role in {"brief", "enrichment"}:
             error.validation_issues = safe_validation_issues(errors, model)
         raise error from None
 
@@ -148,6 +148,8 @@ def safe_validation_issues(
         "list_type",
         "model_type",
         "value_error",
+        "enum",
+        "literal_error",
     }
     return [
         {

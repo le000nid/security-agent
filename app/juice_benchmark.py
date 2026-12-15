@@ -202,10 +202,13 @@ def evaluate_juice_shop(
         else None,
         "supported": supported if verified else None,
         "detected": counts["confirmed"],
+        "checked": counts["confirmed"] + counts["checked_not_detected"],
         "not_detected": counts["checked_not_detected"],
         "not_checked": counts["unavailable"] if verified else None,
         "not_supported": counts["not_supported"] if verified else None,
-        "potential_indicators": len(findings) - len(used_findings),
+        "potential_indicators": sum(
+            item.source == "DAST" and item.id not in used_findings for item in findings
+        ),
         "errors": counts["error"],
         "counts": counts,
         "cases": cases,

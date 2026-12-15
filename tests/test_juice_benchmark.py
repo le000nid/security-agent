@@ -145,6 +145,17 @@ def test_failed_or_unselected_method_is_not_a_miss():
     assert result["not_checked"] == 2
 
 
+def test_static_match_does_not_count_as_http_benchmark_indicator():
+    static = Finding(
+        id="static",
+        title="Static match",
+        source="SAST",
+        tool="semgrep",
+        raw_output_ref="logs/static",
+    )
+    assert evaluate_juice_shop([static], [], [])["potential_indicators"] == 0
+
+
 def test_document_mapping_requires_exact_scanner_evidence():
     snapshot = fetch_live_catalog(
         "http://127.0.0.1:3000", transport=catalog_transport()

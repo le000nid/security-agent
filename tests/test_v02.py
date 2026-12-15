@@ -191,10 +191,11 @@ def test_llm_validation_and_identity(finding, enrichment):
         "raw_output_ref",
     ]:
         assert getattr(results[0], field) == getattr(finding, field)
-    assert results[0].severity == "low" and reasons == {
+    assert results[0].severity == finding.severity
+    assert results[0].model_assessment.severity == "low" and reasons == {
         "fixed": enrichment["reasoning_short"]
     }
-    assert results[0].normalized_category == "debug_configuration"
+    assert results[0].model_assessment.normalized_category == "debug_configuration"
     assert finding.severity == "unknown"
 
 

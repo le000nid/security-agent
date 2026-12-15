@@ -6,11 +6,11 @@ from collections.abc import Callable
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from app.config import Settings
 from app.llm_output import LLMError, validate_output
-from app.models import Finding, NormalizedCategory, Severity
+from app.models import Finding, FindingAssessment, Severity
 from app.safe_logging import redact
 
 MAX_RETRIES = 2
@@ -57,16 +57,21 @@ RETRY_INSTRUCTION = (
 )
 
 
-class Enrichment(BaseModel):
+def enrichment_retry_instruction(
+    retry: bool, issues: list[dict[str, str]] | None
+) -> str:
+    if not retry:
+        return ""
+    return RETRY_INSTRUCTION + (
+        " Generate a new answer using only the original finding. "
+        "Validation diagnostics (schema labels only): " + json.dumps(issues)
+        if issues
+        else ""
+    )
+
+
+class Enrichment(FindingAssessment):
     """The only fields an LLM is allowed to produce for an existing finding."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    description: str = Field(min_length=1, max_length=800)
-    normalized_category: NormalizedCategory | None = None
-    severity: Severity
-    recommendation: str = Field(min_length=1, max_length=800)
-    reasoning_short: str = Field(min_length=1, max_length=400)
 
     @field_validator("description", "recommendation", "reasoning_short")
     @classmethod
@@ -425,11 +430,15 @@ class OpenAICompatibleClient:
         self._model_available = True
 
     def enrich(
-        self, finding: Finding, *, include_evidence: bool = False, retry: bool = False
+        self,
+        finding: Finding,
+        *,
+        include_evidence: bool = False,
+        retry: bool = False,
+        issues: list[dict[str, str]] | None = None,
     ) -> Enrichment:
         system = SYSTEM_PROMPT + json.dumps(Enrichment.model_json_schema())
-        if retry:
-            system += RETRY_INSTRUCTION
+        system += enrichment_retry_instruction(retry, issues)
         content = self.complete_json(
             system,
             LLMFindingInput.from_finding(
@@ -507,12 +516,16 @@ class OpenAICompatibleClient:
             ),
             "truncated": reason == "length",
         }
+        if message.get("refusal") or reason == "content_filter":
+            raise LLMError(role, "response_refused")
         if message.get("tool_calls"):
             raise LLMError(role, "schema_validation_error")
         if reason == "length" and json_mode:
             # A structured caller must never salvage or execute truncated JSON,
             # including an empty provider fragment.
             raise LLMError(role, "response_truncated")
+        if reason not in ("stop", "length"):
+            raise LLMError(role, "schema_validation_error")
         if (
             content is None
             or content == ""
@@ -521,8 +534,6 @@ class OpenAICompatibleClient:
         ):
             raise LLMError(role, "empty_content")
         if not isinstance(content, str):
-            raise LLMError(role, "schema_validation_error")
-        if reason not in ("stop", "length") or json_mode and reason != "stop":
             raise LLMError(role, "schema_validation_error")
         return content.strip()
 
@@ -558,12 +569,13 @@ class OpenAICompatibleClient:
         *,
         include_evidence: bool = False,
         retry: bool = False,
+        issues: list[dict[str, str]] | None = None,
     ) -> dict[str, Enrichment]:
         content = self.complete_json(
             SYSTEM_PROMPT
             + json.dumps(BatchEnrichment.model_json_schema())
             + " Return exactly one result per supplied ID; never add, omit, or duplicate IDs."
-            + (RETRY_INSTRUCTION if retry else ""),
+            + enrichment_retry_instruction(retry, issues),
             json.dumps(
                 [
                     LLMFindingInput.from_finding(
@@ -599,6 +611,15 @@ class BatchEnrichment(BaseModel):
     results: list[BatchItem]
 
 
+def attach_assessment(finding: Finding, result: Enrichment) -> Finding:
+    data = result.model_dump()
+    for field in ("description", "recommendation", "reasoning_short"):
+        data[field] = redact(data[field])
+    return finding.model_copy(
+        update={"model_assessment": FindingAssessment.model_validate(data)}
+    )
+
+
 def enrich_findings(
     findings: list[Finding],
     client: OpenAICompatibleClient,
@@ -629,17 +650,8 @@ def enrich_findings(
             if batch_size > 1
             else client.enrich(finding, include_evidence=include_evidence)
         )
-        enriched.append(
-            finding.model_copy(
-                update={
-                    "description": result.description,
-                    "normalized_category": result.normalized_category,
-                    "severity": result.severity,
-                    "recommendation": result.recommendation,
-                }
-            )
-        )
-        rationales[finding.id] = result.reasoning_short
+        enriched.append(attach_assessment(finding, result))
+        rationales[finding.id] = enriched[-1].model_assessment.reasoning_short
     if len(enriched) != len(findings):
         raise LLMError("enrichment", "identity_mismatch")
     return enriched, rationales

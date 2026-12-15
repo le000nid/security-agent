@@ -1,5 +1,6 @@
 """Application-owned evidence labels for the report and model context."""
 
+from collections import defaultdict
 from datetime import datetime
 
 from app.knowledge import finding_references
@@ -44,6 +45,13 @@ def evidence_context(
             pass
     ordered = sorted(findings, key=finding_sort_key)
     sample = [finding.model_dump() for finding in ordered[:50]]
+    groups: dict[str, list[str]] = defaultdict(list)
+    for finding in sample:
+        groups[finding["normalized_category"] or finding["category"]].append(
+            finding["id"]
+        )
+    references = finding_references(sample)
+    sources = {finding["id"]: finding["source"] for finding in sample}
     return {
         "origin_run_id": origin_run_id,
         "origin_started_at": recorded_at,
@@ -58,7 +66,21 @@ def evidence_context(
             for finding in ordered[:50]
         ],
         "observations_total": len(findings),
-        "references": finding_references(sample),
+        "related_observations": [
+            {"category": category, "finding_ids": ids}
+            for category, ids in groups.items()
+            if len(ids) > 1
+        ],
+        "references": references,
+        "cross_source_hypotheses": [
+            {
+                "reference_id": ref["id"],
+                "finding_ids": ref["finding_ids"],
+                "status": "shared_category_only",
+            }
+            for ref in references
+            if {sources[id_] for id_ in ref["finding_ids"]} == {"SAST", "DAST"}
+        ],
         "static_reviews": static_reviews(sample),
         "exploitation_verified": False,
     }

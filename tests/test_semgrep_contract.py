@@ -32,6 +32,41 @@ def payload():
     }
 
 
+def test_duplicate_static_match_retains_both_raw_refs(tmp_path, payload):
+    payload["results"][0]["extra"]["metadata"]["cwe"] = ["CWE-22", "CWE-22"]
+    payload["results"].append(copy.deepcopy(payload["results"][0]))
+    path = tmp_path / "raw.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    [finding] = parse_semgrep_json(path)
+    assert finding.method_id == "sast:php-local-file-inclusion"
+    assert finding.scanner_cwes == ("CWE-22",)
+    assert finding.raw_output_ref.endswith("#/results/0")
+    assert finding.duplicate_refs == (f"{path.as_posix()}#/results/1",)
+
+
+def test_full_snapshot_excludes_partial_files_but_keeps_valid_matches(
+    tmp_path, payload
+):
+    other = copy.deepcopy(payload["results"][0])
+    other["path"] = "partial.php"
+    payload["results"].append(other)
+    payload["paths"]["scanned"].append("partial.php")
+    payload["errors"] = [
+        {"code": 3, "type": ["PartialParsing", []], "path": "partial.php"}
+    ]
+    path = tmp_path / "raw.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="scan errors"):
+        parse_semgrep_json(path)
+    assert [
+        finding.location for finding in parse_semgrep_json(path, allow_partial=True)
+    ] == ["source.php:3"]
+    payload["errors"][0]["type"] = ["RuleParseError"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="unsupported scan error"):
+        parse_semgrep_json(path, allow_partial=True)
+
+
 @pytest.mark.parametrize(
     "scenario",
     [

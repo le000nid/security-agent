@@ -46,6 +46,11 @@ jobs:
           load: true
           tags: ai-security-agent:0.4.1
           cache-from: type=gha
+      - name: Isolated Arena contract smoke
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint python ai-security-agent:0.4.1 \
+            -m benchmark.arena_simulator --self-test
       - name: SAST regression acceptance
         timeout-minutes: 10
         run: |
@@ -53,6 +58,10 @@ jobs:
           export AGENT_UID=$(id -u) AGENT_GID=$(id -g)
           docker compose --profile agent run --rm --no-deps --entrypoint python agent \
             -m benchmark.verify_sast_regressions --output-dir /agent/logs/sast-regression
+          docker compose --profile agent run --rm --no-deps --entrypoint python agent \
+            -m benchmark.sast_development
+          docker compose --profile agent run --rm --no-deps --entrypoint python agent \
+            -m benchmark.blue_sql
       - name: Upload SAST regression reports
         if: always()
         uses: actions/upload-artifact@v4

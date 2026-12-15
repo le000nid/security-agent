@@ -10,9 +10,9 @@ app = Flask(__name__)
 api_key = "training-secret-value"
 
 
-def examples(serialized_data: bytes) -> None:
-    subprocess.run("echo training", shell=True)
-    pickle.loads(serialized_data)
+def examples(request) -> None:
+    subprocess.run(request.form.get("command"), shell=True)
+    pickle.loads(request.get_data())
     requests.get("https://localhost", verify=False)
 
 

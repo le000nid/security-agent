@@ -61,9 +61,67 @@ async function main() {
   context.handleChatData = () => {};
   context.displayLLM = () => {};
   context.chatBusy = false;
+  context.chatEpoch = 0;
   vm.runInContext(source.slice(source.indexOf('async function sendChat('), source.indexOf('document.querySelectorAll("[data-intent]"')), context);
   await context.sendChat({run_id:'original-run', finding_id:null, follow_up:'continue'}, 'continue');
   assert.equal(requests[0].payload.finding_id, null);
+  let release, replies = 0;
+  context.api = url => url === '/api/chat' ? new Promise(resolve => { release = resolve; }) : Promise.resolve({});
+  context.handleChatData = () => { replies++; };
+  const pending = context.sendChat({message:'Old report'}, 'Old report');
+  context.chatEpoch++;
+  release({run_id:'original-run'});
+  await pending;
+  assert.equal(replies, 0);
+  context.orchestration = value => value;
+  const watched = [];
+  context.watchJob = id => watched.push(id);
+  context.api = () => new Promise(resolve => { release = resolve; });
+  const proposal = context.chatReply({proposal:{proposal_id:'proposal', benchmark_name:'Local',
+    mode:'sast', orchestration:'scan', llm_enabled:false}});
+  const confirm = flatten(proposal).find(n => n.tag === 'button' && n.textContent === 'Запустить').onclick();
+  context.chatEpoch++;
+  release({job:{job_id:'running-job'}});
+  await confirm;
+  assert.deepEqual(watched, ['running-job']);
+  assert.equal(replies, 0);
+
+  const controls = {
+    strategy:{value:'blue'}, benchmark:{value:'juice-shop'},
+    'blue-context':{value:'selected-red'}, 'verify-defenses':{checked:true},
+    evidence:{checked:false}, tone:{value:'professional'}, language:{value:'ru'},
+    'research-goal':{value:'Analyze selected Red'}, start:{}, 'scan-all':{},
+  };
+  context.$ = id => controls[id];
+  context.submitting = false;
+  context.blueRuns = [{run_id:'selected-red', benchmark_id:controls.benchmark.value, mode:'sast'}];
+  context.sessionStorage = {getItem:() => null};
+  context.notify = () => {};
+  context.updateStrategy = () => {};
+  context.BLUE_GOAL = 'Blue'; context.DEFAULT_GOAL = 'Red';
+  let started;
+  context.api = (url, body) => url === '/api/llm/check' ?
+    new Promise(resolve => { release = resolve; }) :
+    Promise.resolve((started = body, {job_id:'next-job'}));
+  vm.runInContext(source.slice(source.indexOf('async function startScan('), source.indexOf('$("scan-form").onsubmit')), context);
+  const checking = context.startScan([], 'agent');
+  controls['blue-context'].value = 'another-red';
+  controls['verify-defenses'].checked = false;
+  release({connectivity:'available'});
+  await checking;
+  assert.equal(started.context_run_id, 'selected-red');
+  assert.equal(started.verify_defenses, true);
+  assert.equal(started.mode, 'sast');
+  controls['blue-context'].replaceChildren = (...options) => { controls['blue-context'].options = options; };
+  vm.runInContext(source.slice(source.indexOf('function renderBlueContexts('), source.indexOf('function updateStrategy(')), context);
+  context.blueRuns.push({run_id:'other-stand', benchmark_id:'sast-untrusted-input', mode:'sast'});
+  controls.benchmark.value = 'sast-untrusted-input';
+  context.renderBlueContexts();
+  assert.deepEqual(controls['blue-context'].options.map(option => option.value), ['other-stand']);
+  assert.equal(controls['blue-context'].value, 'other-stand');
+  controls.benchmark.value = 'no-history';
+  context.renderBlueContexts();
+  assert.equal(controls['blue-context'].value, '');
   console.log('Chat DOM rendering and all follow-up actions passed');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;});
